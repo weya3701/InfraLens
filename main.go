@@ -1,4 +1,5 @@
-// InfraLens is a local, stateless editor. It never reads user-supplied paths.
+// InfraLens is a local editor. Without DATABASE_URL it is stateless; with it,
+// /api/* stores machines and drafts in PostgreSQL. It never reads user-supplied paths.
 package main
 
 import (
@@ -12,17 +13,38 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
+	"path"
 	"runtime"
+	"strings"
 	"time"
 )
 
 //go:embed dist/app.js dist/app.css web/index.html examples/ACME-M01.yaml
 var files embed.FS
 
+// migrations is embedded so the service can tell which schema it was built for.
+//
+//go:embed infra/postgres/migrations/*.sql
+var migrations embed.FS
+
+// latestMigration returns the newest migration name, e.g. "0001_initial".
+func latestMigration() string {
+	entries, _ := migrations.ReadDir("infra/postgres/migrations")
+	latest := ""
+	for _, e := range entries {
+		if name := strings.TrimSuffix(e.Name(), path.Ext(e.Name())); name > latest {
+			latest = name
+		}
+	}
+	return latest
+}
+
 const version = "0.1.0"
 
-func handler(host string) http.Handler {
+func handler(host string, api *dbAPI) http.Handler {
+	apiHandler := api.handler()
 	assets := map[string]string{"/": "web/index.html", "/app.js": "dist/app.js", "/app.css": "dist/app.css", "/sample": "examples/ACME-M01.yaml"}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -30,6 +52,14 @@ func handler(host string) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		if origin := r.Header.Get("Origin"); r.Host != host || origin != "" && origin != "http://"+host {
 			http.Error(w, "Forbidden", 403)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if r.Method != "GET" && r.Header.Get("X-InfraLens") != "1" {
+				http.Error(w, "Forbidden", 403)
+				return
+			}
+			apiHandler.ServeHTTP(w, r)
 			return
 		}
 		if f := assets[r.URL.Path]; f != "" && r.Method == "GET" {
@@ -41,7 +71,7 @@ func handler(host string) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		out := json.NewEncoder(w)
 		if r.URL.Path == "/schema" && r.Method == "GET" {
-			out.Encode(map[string]any{"groups": model.Groups, "fields": model.Fields, "version": version})
+			out.Encode(map[string]any{"groups": model.Groups, "fields": model.Fields, "version": version, "format": model.SchemaVersion})
 			return
 		}
 		if r.Method != "POST" || r.Header.Get("X-InfraLens") != "1" {
@@ -93,7 +123,24 @@ func handler(host string) http.Handler {
 func main() {
 	addr := flag.String("addr", "127.0.0.1:0", "IPv4 loopback address")
 	headless := flag.Bool("no-open", false, "do not open browser")
+	databaseURL := flag.String("database-url", os.Getenv("DATABASE_URL"), "PostgreSQL URL for infralens_app (default $DATABASE_URL); empty keeps offline mode")
+	createAdmin := flag.String("create-admin", "", "create an admin account with this username, then exit (password from $INFRALENS_PASSWORD or prompt)")
 	flag.Parse()
+	if *createAdmin != "" {
+		if err := runCreateAdmin(*databaseURL, *createAdmin); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	var api *dbAPI
+	if *databaseURL != "" {
+		a, st, err := openDatabase(*databaseURL, latestMigration())
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer st.Close()
+		api = a
+	}
 	a, e := net.ResolveTCPAddr("tcp4", *addr)
 	if e != nil || !a.IP.IsLoopback() {
 		log.Fatal("Use a loopback address")
@@ -105,6 +152,11 @@ func main() {
 	host := listener.Addr().String()
 	url := "http://" + host
 	fmt.Println("InfraLens", version, url)
+	if api != nil {
+		fmt.Println("資料庫：已連線，結構版本", latestMigration())
+	} else {
+		fmt.Println("資料庫：未設定，使用離線模式")
+	}
 	if !*headless {
 		cmd := exec.Command("xdg-open", url)
 		switch runtime.GOOS {
@@ -115,6 +167,6 @@ func main() {
 		}
 		go cmd.Run()
 	}
-	srv := http.Server{Handler: handler(host), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second}
+	srv := http.Server{Handler: handler(host, api), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second}
 	log.Fatal(srv.Serve(listener))
 }

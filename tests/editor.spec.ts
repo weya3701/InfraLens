@@ -1,11 +1,13 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { unzipSync } from "fflate";
+import { databaseMode, login } from "./auth";
 const button = (p: Page, name: string) =>
   p.getByRole("button", { name, exact: true });
 const apply = (p: Page) => button(p, "套用變更").click();
 test.beforeEach(async ({ page: p }) => {
-  await p.goto("/");
+  if (databaseMode) await login(p);
+  else await p.goto("/");
   await expect(p.locator(".paper")).toContainText("Inference 2.3.1");
 });
 test("overview, wiring, policy, sequence and all seven uncropped exports", async ({
@@ -240,7 +242,7 @@ test("each device manages its own installations and labels", async ({
   const pending = p.waitForEvent("download");
   await p.getByText("儲存 YAML", { exact: false }).click();
   const saved = readFileSync(await (await pending).path());
-  expect(saved.toString()).toContain("4.2");
+  expect(saved.toString()).toContain("4.3");
   await button(p, "確認已保存").click();
   await p.locator("input[type=file]").setInputFiles({
     name: "devices.yaml",

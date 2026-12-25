@@ -1,0 +1,381 @@
+import { test, expect, type Page } from "@playwright/test";
+import { admin, login } from "./auth";
+
+// 只在資料庫模式執行：infra/scripts/db.sh e2e
+test.skip(
+  !process.env.INFRALENS_E2E_DATABASE_URL,
+  "未設定 INFRALENS_E2E_DATABASE_URL",
+);
+
+const button = (p: Page, name: string) =>
+  p.getByRole("button", { name, exact: true });
+
+test.beforeEach(async ({ page: p }) => {
+  await login(p);
+});
+
+const list = (p: Page) => p.locator("dialog[open]", { hasText: "機台清單" });
+
+// 以畫面上的範例文件登錄新機台（登入後首頁會自動開啟機台清單）
+async function createDraft(p: Page, customer: string) {
+  await p.goto("/");
+  await expect(p.locator(".paper")).toContainText("Inference 2.3.1");
+  const dialog = list(p);
+  await expect(dialog).toBeVisible();
+  await dialog.getByText("以目前文件登錄新機台").click();
+  await dialog.getByLabel("客戶").fill(customer);
+  await dialog.getByLabel("機台代號").fill("M01");
+  await expect(dialog.locator("[name=first-title]")).toHaveValue("首次建置");
+  await button(p, "以目前文件登錄").click();
+  await expect(p.locator(".draft-badge")).toHaveText("首次建置 · 第 1 次儲存");
+  await expect(p.locator("header .machine")).toContainText(customer);
+  expect(new URL(p.url()).hash).toMatch(/^#draft=[0-9a-f-]{36}$/);
+}
+
+async function editVersion(p: Page, version: string) {
+  await button(p, "部署").click();
+  await p.locator('.paper [data-id="infer"]').first().click();
+  await button(p, "編輯軟體安裝").click();
+  await p.locator("[name=version]").fill(version);
+  await button(p, "套用變更").click();
+  await expect(button(p, "儲存草稿 *")).toBeVisible();
+}
+
+test("register machine, save draft and reopen it after reload", async ({
+  page: p,
+}) => {
+  const customer = "E2E-" + Date.now();
+  await createDraft(p, customer);
+  await editVersion(p, "2.4.0");
+  await button(p, "儲存草稿 *").click();
+  await expect(p.locator(".draft-badge")).toHaveText("首次建置 · 第 2 次儲存");
+  await expect(button(p, "儲存草稿")).toBeVisible();
+
+  await p.reload();
+  await expect(p.locator(".draft-badge")).toHaveText("首次建置 · 第 2 次儲存");
+  await expect(p.locator("header .machine")).toContainText(customer);
+  await button(p, "部署").click();
+  await expect(p.locator(".paper")).toContainText("2.4.0");
+
+  // 資料庫清單列出機台與草稿
+  await button(p, "機台清單").click();
+  const dialog = p.locator("dialog[open]");
+  await dialog.getByRole("button", { name: new RegExp(customer) }).click();
+  await expect(dialog.locator(".draft-row")).toContainText("第 2 次儲存");
+  await expect(dialog.getByRole("button", { name: "編輯中" })).toBeDisabled();
+});
+
+test("conflicting save offers overwrite or loading the newer save", async ({
+  page: p,
+}) => {
+  await createDraft(p, "E2E-conflict-" + Date.now());
+  const id = new URL(p.url()).hash.slice("#draft=".length);
+
+  // 模擬另一位使用者先儲存
+  const other = await (await p.request.get("/api/drafts/" + id)).json();
+  other.doc.software.find((s: any) => s.id === "infer").version = "9.9.9";
+  const put = await p.request.put("/api/drafts/" + id, {
+    headers: { "X-InfraLens": "1" },
+    data: { saveNo: 1, doc: other.doc },
+  });
+  expect(put.status()).toBe(200);
+
+  await editVersion(p, "3.0.0");
+  await button(p, "儲存草稿 *").click();
+  const dialog = p.locator("dialog[open]");
+  await expect(dialog).toContainText("草稿已被他人更新");
+  await expect(dialog).toContainText("第 2 次");
+
+  await button(p, "載入對方版本").click();
+  await expect(p.locator(".draft-badge")).toHaveText("首次建置 · 第 2 次儲存");
+  await button(p, "部署").click();
+  await expect(p.locator(".paper")).toContainText("9.9.9");
+
+  // 再次製造衝突，這次以自己的版本覆蓋
+  other.doc.software.find((s: any) => s.id === "infer").version = "8.8.8";
+  await p.request.put("/api/drafts/" + id, {
+    headers: { "X-InfraLens": "1" },
+    data: { saveNo: 2, doc: other.doc },
+  });
+  await editVersion(p, "3.1.0");
+  await button(p, "儲存草稿 *").click();
+  await button(p, "以我的版本覆蓋").click();
+  await expect(p.locator(".draft-badge")).toHaveText("首次建置 · 第 4 次儲存");
+  await button(p, "部署").click();
+  await expect(p.locator(".paper")).toContainText("3.1.0");
+});
+
+test("registering a duplicate machine is rejected", async ({ page: p }) => {
+  await createDraft(p, "E2E-dup-" + Date.now());
+  // 同客戶同代號再登錄一次會被拒絕
+  await button(p, "機台清單").click();
+  const dialog = p.locator("dialog[open]");
+  await dialog.getByText("以目前文件登錄新機台").click();
+  await dialog.getByLabel("機台代號").fill("M01");
+  await button(p, "以目前文件登錄").click();
+  await expect(dialog.getByRole("alert")).toContainText("資料已存在");
+});
+
+// 從現況範例加入兩台規劃中的主機，建立草稿並開啟
+async function plannedDraft(p: Page) {
+  const sample = await (await p.request.get("/sample")).text();
+  const opened = await (
+    await p.request.post("/open", {
+      headers: { "X-InfraLens": "1" },
+      data: sample,
+    })
+  ).json();
+  const doc = opened.doc;
+  const m = doc.machine;
+  m.state = "planned";
+  delete m.verifiedBy;
+  delete m.verifiedAt;
+  delete m.evidence;
+  for (const [id, startU] of [
+    ["h2", 4],
+    ["h3", 5],
+  ] as const)
+    doc.devices.push({
+      id,
+      kind: "server",
+      name: id.toUpperCase(),
+      status: "planned",
+      rackId: "r1",
+      startU,
+      heightU: 1,
+    });
+  const headers = { "X-InfraLens": "1" };
+  const machine = await (
+    await p.request.post("/api/machines", {
+      headers,
+      data: { customer: "E2E-life-" + Date.now(), code: "M01" },
+    })
+  ).json();
+  const draft = await (
+    await p.request.post("/api/machines/" + machine.id + "/drafts", {
+      headers,
+      data: { title: "擴充", doc },
+    })
+  ).json();
+  await p.goto("/#draft=" + draft.id);
+  await p.reload();
+  await expect(p.locator(".draft-badge")).toHaveText("擴充 · 第 1 次儲存");
+}
+
+test("order freeze, install and activate one of two devices", async ({
+  page: p,
+}) => {
+  await plannedDraft(p);
+  await expect(p.locator(".progress")).toHaveText("已上線 4／6");
+
+  // 下單凍版
+  await button(p, "下單").click();
+  let dialog = p.locator("dialog[open]");
+  await expect(dialog.getByLabel(/H2 \(h2\)/)).toBeChecked();
+  await expect(dialog.getByLabel(/H3 \(h3\)/)).toBeChecked();
+  await expect(dialog).toContainText("請填寫訂單編號");
+  await dialog.getByLabel("訂單編號").fill("PO-E2E");
+  await expect(dialog).toContainText("可以下單凍版");
+  await button(p, "凍結下單基準").click();
+  await expect(p.locator(".draft-badge")).toHaveText("擴充 · 第 2 次儲存");
+
+  // 只有 H2 到貨並安裝；資料庫模式下狀態選項受限
+  await button(p, "實體").click();
+  await p.locator('.paper [data-id="h2"]').click();
+  await expect(p.locator(".paper")).toContainText("預留");
+  await button(p, "編輯設備").click();
+  const options = await p.locator("[name=status] option").allTextContents();
+  expect(options).not.toContain("已上線");
+  await p.locator("[name=status]").selectOption({ label: "已安裝" });
+  await p.locator("[name=model]").fill("R660");
+  await p.locator("[name=serial]").fill("SN-H2");
+  await button(p, "套用變更").click();
+
+  // 上線（會先自動儲存草稿）
+  await button(p, "上線").click();
+  dialog = p.locator("dialog[open]");
+  await expect(dialog.getByLabel(/H2 \(h2\)/)).toBeChecked();
+  await expect(dialog.getByLabel(/H3 \(h3\)/)).toBeDisabled();
+  await expect(dialog.locator("table.changes")).toContainText("型號");
+  await expect(dialog.locator("table.changes")).toContainText("R660");
+  await dialog.getByLabel("核對人").fill("現場 A");
+  await dialog.getByLabel("核對依據").fill("CHG-E2E");
+  await expect(button(p, "確認上線")).toBeEnabled();
+  await button(p, "確認上線").click();
+  dialog = p.locator("dialog[open]");
+  await expect(dialog).toContainText("已建立線上第 2 版");
+  await expect(dialog).toContainText("已上線 5／6");
+  await expect(p.locator(".draft-badge")).toHaveCount(0);
+
+  await button(p, "建立下一批草稿").click();
+  await expect(p.locator(".draft-badge")).toHaveText(
+    "第 2 版後續 · 第 1 次儲存",
+  );
+  await expect(p.locator(".progress")).toHaveText("已上線 5／6");
+
+  // 版本紀錄
+  const customer = (await p.locator("header .machine").innerText())
+    .split("/")[0]
+    .trim();
+  await button(p, "機台清單").click();
+  dialog = p.locator("dialog[open]");
+  await dialog
+    .locator(".machine-row", { hasText: customer + " / M01" })
+    .click();
+  await expect(dialog.locator(".revisions")).toContainText(
+    "第 2 版 · 上線（目前線上）",
+  );
+  await expect(dialog.locator(".revisions")).toContainText(
+    "第 1 版 · 下單基準 PO-E2E",
+  );
+});
+
+test("expired session asks to sign in again and keeps unsaved work", async ({
+  page: p,
+}) => {
+  await createDraft(p, "E2E-relogin-" + Date.now());
+  await editVersion(p, "5.0.0");
+  // 模擬逾時：工作階段在伺服器端被刪除
+  await p.request.post("/api/logout", { headers: { "X-InfraLens": "1" } });
+  await button(p, "儲存草稿 *").click();
+  const dialog = p.locator("dialog[open]", { hasText: "登入已逾時" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("帳號").fill(admin.username);
+  await dialog.getByLabel("密碼").fill(admin.password);
+  await button(p, "重新登入").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(p.locator("dialog[open]")).toHaveCount(0);
+  await button(p, "儲存草稿 *").click();
+  await expect(p.locator(".draft-badge")).toHaveText("首次建置 · 第 2 次儲存");
+});
+
+test("admin grants a viewer who can only read the customer's drafts", async ({
+  page: p,
+  browser,
+}) => {
+  await createDraft(p, "E2E-roles-" + Date.now());
+  const draftURL = p.url();
+  const customer = (await p.locator("header .machine").innerText())
+    .split("/")[0]
+    .trim();
+  const viewer = {
+    username: "viewer-" + Date.now(),
+    password: "viewer password 1",
+  };
+
+  // 系統管理：建立帳號並授權為檢視者
+  await p.getByRole("button", { name: "系統管理" }).click();
+  let dialog = p.locator("dialog[open]");
+  await dialog.locator("[name=new-username]").fill(viewer.username);
+  await dialog.locator("[name=new-display-name]").fill("檢視者 E2E");
+  await dialog.locator("[name=new-password]").fill(viewer.password);
+  await button(p, "建立帳號").click();
+  await expect(dialog.locator(".admin-table")).toContainText(viewer.username);
+  await button(p, "客戶成員").click();
+  const customerId = await dialog
+    .locator("[name=customer] option", { hasText: customer })
+    .getAttribute("value");
+  await dialog.locator("[name=customer]").selectOption(customerId!);
+  await dialog.locator("[name=member-user]").selectOption({
+    label: "檢視者 E2E（" + viewer.username + "）",
+  });
+  await dialog.locator("[name=member-role]").selectOption("viewer");
+  await button(p, "加入").click();
+  await expect(dialog.locator(".admin-table")).toContainText(viewer.username);
+  await dialog.getByLabel("關閉").click();
+
+  // 檢視者：可開啟草稿，但不能儲存、下單或上線
+  const context = await browser.newContext();
+  const v = await context.newPage();
+  await v.goto("/");
+  await v.getByLabel("帳號").fill(viewer.username);
+  await v.getByLabel("密碼").fill("wrong password");
+  await v.getByRole("button", { name: "登入", exact: true }).click();
+  await expect(v.getByRole("alert")).toHaveText("帳號或密碼錯誤");
+  await login(v, viewer);
+  await v.goto(draftURL);
+  await v.reload();
+  await expect(v.locator(".draft-badge")).toContainText("唯讀");
+  await expect(button(v, "儲存草稿")).toHaveCount(0);
+  await expect(button(v, "下單")).toHaveCount(0);
+  await expect(button(v, "上線")).toHaveCount(0);
+  await button(v, "機台清單").click();
+  const list = v.locator("dialog[open]");
+  await expect(
+    list.getByRole("button", { name: "以目前文件登錄" }),
+  ).toHaveCount(0);
+  await expect(list.locator(".machine-row")).toHaveCount(1);
+  await expect(list.locator(".machine-row")).toContainText("檢視者");
+  await list.getByLabel("關閉").click();
+  // 伺服器端同樣拒絕
+  const draftId = new URL(draftURL).hash.slice("#draft=".length);
+  const res = await v.request.put("/api/drafts/" + draftId, {
+    headers: { "X-InfraLens": "1" },
+    data: { saveNo: 1, doc: {} },
+  });
+  expect(res.status()).toBe(403);
+  await v.getByRole("button", { name: "登出" }).click();
+  await expect(
+    v.getByRole("button", { name: "登入", exact: true }),
+  ).toBeVisible();
+  await context.close();
+});
+
+test("new machine in database mode is stored and listed for opening", async ({
+  page: p,
+}) => {
+  const customer = "E2E-new-" + Date.now();
+  await button(p, "新增機台").click();
+  let editor = p.locator("dialog[open]");
+  await editor.locator("[name=customer]").fill(customer);
+  await editor.locator("[name=id]").fill("N01");
+  await editor.locator("[name=ownerTeam]").fill("ops");
+  await button(p, "套用變更").click();
+  await expect(p.locator(".draft-badge")).toHaveText("首次建置 · 第 1 次儲存");
+  await expect(p.locator("header .machine")).toContainText(customer + " / N01");
+
+  // 同客戶同代號再新增一次：編輯視窗保留並提示
+  await button(p, "新增機台").click();
+  editor = p.locator("dialog[open]");
+  await editor.locator("[name=customer]").fill(customer);
+  await editor.locator("[name=id]").fill("N01");
+  await editor.locator("[name=ownerTeam]").fill("ops");
+  await button(p, "套用變更").click();
+  await expect(editor.getByRole("alert")).toContainText("已有機台代號 N01");
+  await editor.getByLabel("關閉").click();
+
+  // 從首頁的機台清單直接開啟
+  await p.goto("/");
+  const dialog = list(p);
+  await expect(dialog).toBeVisible();
+  const row = dialog.locator("li", { hasText: customer + " / N01" });
+  await expect(row).toContainText("1 份草稿");
+  await row.getByRole("button", { name: "開啟草稿" }).click();
+  await expect(p.locator(".draft-badge")).toHaveText("首次建置 · 第 1 次儲存");
+  await expect(p.locator("header .machine")).toContainText(customer + " / N01");
+});
+
+test("machine without open drafts opens a new draft from the live version", async ({
+  page: p,
+}) => {
+  await createDraft(p, "E2E-live-" + Date.now());
+  const customer = (await p.locator("header .machine").innerText())
+    .split("/")[0]
+    .trim();
+  // 現況範例全部已上線：不選設備直接上線，草稿關閉後只剩線上版
+  await button(p, "上線").click();
+  const activate = p.locator("dialog[open]");
+  await activate.getByLabel("核對人").fill("現場");
+  await activate.getByLabel("核對依據").fill("CHG");
+  await expect(button(p, "確認上線")).toBeEnabled();
+  await button(p, "確認上線").click();
+  await p.locator("dialog[open]").getByLabel("關閉").click();
+
+  await button(p, "機台清單").click();
+  const row = list(p).locator("li", { hasText: customer + " / M01" });
+  await expect(row).toContainText("線上第 1 版");
+  await expect(row).toContainText("0 份草稿");
+  await row.getByRole("button", { name: "編輯" }).click();
+  await expect(p.locator(".draft-badge")).toContainText("編輯 ");
+  await expect(p.locator(".draft-badge")).toContainText("第 1 次儲存");
+});

@@ -39,6 +39,12 @@ import {
   SquareStack,
   FileText,
   Monitor,
+  CloudUpload,
+  PackageCheck,
+  Rocket,
+  KeyRound,
+  LogOut,
+  Shield,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -57,9 +63,31 @@ import {
   request,
   download,
   stem,
+  statusTerms,
+  lifecycle,
+  progress,
 } from "./core";
 import { type Edit, Modal, Editor, empty } from "./editor";
 import { diagram, exportImages } from "./diagram";
+import { DatabaseDialog } from "./database";
+import { ActivateDialog, OrderDialog } from "./lifecycle";
+import { LoginScreen, PasswordDialog, ReloginDialog } from "./auth";
+import { AdminDialog } from "./admin";
+import {
+  ApiError,
+  db,
+  draftFromHash,
+  remoteOf,
+  setDraftHash,
+  when,
+  type Draft,
+  type Remote,
+  type Revision,
+  type User,
+  can,
+  roleTerms,
+  unauthorized,
+} from "./db";
 import "./styles.css";
 
 const icons: Record<string, LucideIcon> = {
@@ -282,7 +310,18 @@ function Canvas({
   );
 }
 
-function App({ initial }: { initial: Result }) {
+function App({
+  initial,
+  database,
+  initialRemote,
+  user,
+}: {
+  initial: Result;
+  database: boolean;
+  initialRemote?: Remote;
+  /** The signed-in user in database mode. */
+  user?: User;
+}) {
   const [data, setData] = useState(initial),
     [sel, select] = useState(
       initial.doc.software.find((a: Row) => a.kind === "inHouse")?.id ||
@@ -295,10 +334,34 @@ function App({ initial }: { initial: Result }) {
   const [edit, openEditor] = useState<Edit>(),
     [error, fail] = useState(""),
     [issues, showIssues] = useState(false),
-    [notice, tell] = useState("範例文件"),
+    [notice, tell] = useState(
+      initialRemote ? "已開啟草稿「" + initialRemote.title + "」" : "範例文件",
+    ),
     [loading, wait] = useState(false);
   const [left, showLeft] = useState(true),
     [right, showRight] = useState(true);
+  const [remote, bind] = useState<Remote | undefined>(initialRemote),
+    // In database mode the machine list opens first unless a draft is open.
+    [browsing, browse] = useState(database && !initialRemote),
+    [conflict, setConflict] = useState<Draft>();
+  const [step, setStep] = useState<"order" | "activate">(),
+    [activated, setActivated] = useState<{
+      revision: Revision;
+      machineId: string;
+    }>();
+  lifecycle.strict = !!remote;
+  const [me, setMe] = useState(user),
+    [relogin, askLogin] = useState(false),
+    [admin, showAdmin] = useState(false),
+    [password, showPassword] = useState(false);
+  useEffect(() => {
+    const ask = () => askLogin(true);
+    window.addEventListener(unauthorized, ask);
+    return () => window.removeEventListener(unauthorized, ask);
+  }, []);
+  // Rights on the bound draft's customer; offline editing has no limits.
+  const canEdit = !remote || can(remote.role, "editor"),
+    canApprove = !!remote && can(remote.role, "approver");
   const [expanded, expand] = useState<string[]>(["devices", "services"]);
   const file = useRef<HTMLInputElement>(null);
   const { doc: d, report: p } = data,
@@ -328,7 +391,9 @@ function App({ initial }: { initial: Result }) {
     if (dirty) queue({ run });
     else run();
   }
-  function reset(next: Result, changed: boolean, tip: string) {
+  function reset(next: Result, changed: boolean, tip: string, draft?: Remote) {
+    bind(draft);
+    setDraftHash(draft?.id);
     closeFile(false);
     remount((n) => n + 1);
     setData(next);
@@ -369,6 +434,45 @@ function App({ initial }: { initial: Result }) {
     );
     tell("已送出下載，請確認已保存 YAML");
   }
+  async function openDraft(draft: Draft, tip = "已開啟草稿") {
+    const res = await request("/analyze", JSON.stringify(draft.doc));
+    reset(res, false, tip + "「" + draft.title + "」", remoteOf(draft));
+  }
+  // Saves the editor document as the next save of the bound draft. saveNo is
+  // the save the user started from; a newer save on the server is a conflict.
+  async function saveRemote(saveNo = remote?.saveNo): Promise<boolean> {
+    if (!remote || saveNo === undefined) return false;
+    wait(true);
+    try {
+      const saved = await db.save(remote.id, saveNo, d);
+      const res = await request("/analyze", JSON.stringify(saved.doc));
+      setData({ ...res, legacy: false });
+      bind(remoteOf(saved));
+      mark(false);
+      setConflict(undefined);
+      tell("已儲存至資料庫，第 " + saved.saveNo + " 次儲存");
+      return true;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && e.body.current)
+        setConflict(e.body.current);
+      // 401 opens the sign-in dialog instead of an error.
+      else if (!(e instanceof ApiError && e.status === 401))
+        fail(e instanceof Error ? e.message : String(e));
+      return false;
+    } finally {
+      wait(false);
+    }
+  }
+  // Order freeze and activation work on the saved draft, so save first.
+  async function startStep(next: "order" | "activate") {
+    if (dirty && !(await saveRemote())) return;
+    setStep(next);
+  }
+  async function viewRevision(id: string, tip: string) {
+    const rev = await db.revision(id);
+    const res = await request("/analyze", JSON.stringify(rev.doc));
+    reset(res, false, tip);
+  }
   async function apply(value?: Row) {
     const { group: g, id, fresh } = edit || { group, id: sel, fresh: false };
     const copy: Doc = fresh ? empty(value!) : structuredClone(d);
@@ -392,9 +496,41 @@ function App({ initial }: { initial: Result }) {
     if (pending.length && !fresh && copy.machine.state === "asBuilt")
       throw Error("請先逐筆核對舊檔的部署前置");
     const next = await request("/analyze", JSON.stringify(copy));
+    if (fresh && database && me?.admin) {
+      // Database mode: register the machine with this document as its first
+      // draft. Errors keep the editor open so the code can be changed.
+      let res;
+      try {
+        res = await db.createMachine(
+          next.doc.machine.customer,
+          next.doc.machine.id,
+          next.doc,
+          "首次建置",
+        );
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409)
+          throw Error(
+            "客戶「" +
+              next.doc.machine.customer +
+              "」已有機台代號 " +
+              next.doc.machine.id +
+              "，請改用其他代號，或從機台清單開啟既有機台",
+          );
+        throw e;
+      }
+      openEditor(undefined);
+      if (res.draft) await openDraft(res.draft, "已登錄機台並建立草稿");
+      return;
+    }
     openEditor(undefined);
     if (fresh) {
-      reset(next, true, "新建規劃稿");
+      reset(
+        next,
+        true,
+        database
+          ? "新建規劃稿（僅存在此分頁；登錄機台至資料庫需系統管理員）"
+          : "新建規劃稿",
+      );
       return;
     }
     setData({ ...next, legacy: data.legacy });
@@ -450,6 +586,7 @@ function App({ initial }: { initial: Result }) {
     if (t.startsWith("@")) return ref(a);
     if (t.startsWith("*"))
       return a.length ? (t === "*keys" ? a.join(" + ") : a.map(ref)) : "無";
+    if (k === "status") return statusTerms[a] || a;
     return t.includes("|") ? terms[a] || a : String(a);
   }
   const section = (g: string) => {
@@ -535,6 +672,30 @@ function App({ initial }: { initial: Result }) {
               {m.customer} <small>/</small> {m.id}
             </button>
             <span className={"state " + m.state}>{terms[m.state]}</span>
+            {(() => {
+              const { live, total } = progress(d);
+              return total > 0 && live < total ? (
+                <span className="progress" title="已上線的機櫃與設備">
+                  已上線 {live}／{total}
+                </span>
+              ) : null;
+            })()}
+            {remote && (
+              <span
+                className="draft-badge"
+                title={
+                  "由 " +
+                  remote.savedBy +
+                  " 於 " +
+                  when(remote.savedAt) +
+                  " 儲存"
+                }
+              >
+                <Database />
+                {remote.title} · 第 {remote.saveNo} 次儲存
+                {!canEdit && " · 唯讀"}
+              </span>
+            )}
           </>
         )}
         <div className="grow" />
@@ -562,8 +723,25 @@ function App({ initial }: { initial: Result }) {
           <FolderOpen />
           開啟
         </button>
+        {database && (
+          <button disabled={loading} onClick={() => browse(true)}>
+            <Database />
+            機台清單
+          </button>
+        )}
         {!closed && (
           <>
+            {remote && canEdit && (
+              <button
+                className="primary"
+                disabled={!!pending.length || loading}
+                onClick={() => saveRemote()}
+              >
+                <CloudUpload />
+                儲存草稿{dirty ? " *" : ""}
+              </button>
+            )}
+
             <button
               className="outline"
               disabled={!!pending.length || loading}
@@ -583,6 +761,8 @@ function App({ initial }: { initial: Result }) {
               onClick={() =>
                 proceed(() => {
                   mark(false);
+                  bind(undefined);
+                  setDraftHash();
                   closeFile(true);
                   setData(initial);
                   select("machine");
@@ -593,6 +773,47 @@ function App({ initial }: { initial: Result }) {
               <X />
             </button>
           </>
+        )}
+        {me && (
+          <div className="user-menu">
+            <span
+              className="user-name"
+              title={
+                me.username +
+                (me.admin ? " · 系統管理員" : "") +
+                (remote ? " · 此客戶：" + roleTerms[remote.role] : "")
+              }
+            >
+              {me.displayName}
+            </span>
+            {me.admin && (
+              <button
+                aria-label="系統管理"
+                title="系統管理"
+                onClick={() => showAdmin(true)}
+              >
+                <Shield />
+              </button>
+            )}
+            <button
+              aria-label="變更密碼"
+              title="變更密碼"
+              onClick={() => showPassword(true)}
+            >
+              <KeyRound />
+            </button>
+            <button
+              aria-label="登出"
+              title="登出"
+              onClick={() =>
+                proceed(() => {
+                  db.logout().finally(() => location.reload());
+                })
+              }
+            >
+              <LogOut />
+            </button>
+          </div>
         )}
       </header>
       {closed ? (
@@ -640,6 +861,26 @@ function App({ initial }: { initial: Result }) {
               </div>
             )}
             <div className="grow" />
+            {remote && canApprove && (
+              <div className="lifecycle-actions">
+                <button
+                  disabled={!!pending.length || loading}
+                  onClick={() => startStep("order")}
+                  title="凍結下單基準"
+                >
+                  <PackageCheck />
+                  下單
+                </button>
+                <button
+                  disabled={!!pending.length || loading}
+                  onClick={() => startStep("activate")}
+                  title="將已安裝的項目上線"
+                >
+                  <Rocket />
+                  上線
+                </button>
+              </div>
+            )}
             <button
               className={warnings.length ? "warn" : ""}
               onClick={() => showIssues(true)}
@@ -890,7 +1131,9 @@ function App({ initial }: { initial: Result }) {
       {queued && (
         <Modal title="尚有未確認存檔的變更" close={() => queue(undefined)}>
           <div className="scroll">
-            請先下載 YAML 並確認保存，或放棄目前工作。
+            {remote
+              ? "請先儲存草稿，或放棄目前工作。"
+              : "請先下載 YAML 並確認保存，或放棄目前工作。"}
             {pending.length > 0 && "舊檔尚未核對完畢，請取消並完成核對後另存。"}
           </div>
           <footer>
@@ -908,10 +1151,11 @@ function App({ initial }: { initial: Result }) {
               disabled={!!pending.length}
               onClick={() => {
                 queue(undefined);
-                save();
+                if (remote) saveRemote();
+                else save();
               }}
             >
-              下載並留在此頁
+              {remote ? "儲存草稿並留在此頁" : "下載並留在此頁"}
             </button>
           </footer>
         </Modal>
@@ -955,6 +1199,132 @@ function App({ initial }: { initial: Result }) {
           save={apply}
         />
       )}
+      {admin && me && <AdminDialog me={me} close={() => showAdmin(false)} />}
+      {password && <PasswordDialog close={() => showPassword(false)} />}
+      {browsing && (
+        <DatabaseDialog
+          user={me}
+          current={d}
+          openDraftId={remote?.id}
+          close={() => browse(false)}
+          open={(draft) => {
+            browse(false);
+            proceed(() => {
+              openDraft(draft).catch((e) => fail(String(e)));
+            });
+          }}
+          view={(rev) => {
+            browse(false);
+            proceed(() => {
+              viewRevision(
+                rev.id,
+                "已載入第 " +
+                  rev.no +
+                  " 版（" +
+                  (rev.kind === "order" ? "下單基準" : "上線") +
+                  "）的離線副本",
+              ).catch((e) => fail(String(e)));
+            });
+          }}
+        />
+      )}
+      {step === "order" && remote && (
+        <OrderDialog
+          doc={d}
+          remote={remote}
+          close={() => setStep(undefined)}
+          done={(r) => {
+            setStep(undefined);
+            if (r.draft && r.revision)
+              openDraft(
+                r.draft,
+                "已凍結下單基準第 " + r.revision.no + " 版，草稿",
+              ).catch((e) => fail(String(e)));
+          }}
+        />
+      )}
+      {step === "activate" && remote && (
+        <ActivateDialog
+          doc={d}
+          remote={remote}
+          close={() => setStep(undefined)}
+          done={(r) => {
+            setStep(undefined);
+            if (!r.revision) return;
+            const revision = r.revision;
+            viewRevision(revision.id, "已上線第 " + revision.no + " 版")
+              .then(() =>
+                setActivated({ revision, machineId: remote.machineId }),
+              )
+              .catch((e) => fail(String(e)));
+          }}
+        />
+      )}
+      {activated && (
+        <Modal title="上線完成" close={() => setActivated(undefined)}>
+          <div className="scroll">
+            <p>
+              已建立線上第 {activated.revision.no}{" "}
+              版，草稿已關閉。目前畫面為線上版的離線副本
+              {(() => {
+                const { live, total } = progress(d);
+                return live < total
+                  ? "，已上線 " + live + "／" + total + "，其餘項目保留機位"
+                  : "，所有機櫃與設備均已上線";
+              })()}
+              。
+            </p>
+          </div>
+          <footer>
+            <button onClick={() => setActivated(undefined)}>關閉</button>
+            <button
+              className="primary"
+              onClick={() => {
+                const { machineId, revision } = activated;
+                setActivated(undefined);
+                db.createDraft(machineId, "第 " + revision.no + " 版後續")
+                  .then((draft) => openDraft(draft, "已建立下一批草稿"))
+                  .catch((e) => fail(String(e)));
+              }}
+            >
+              建立下一批草稿
+            </button>
+          </footer>
+        </Modal>
+      )}
+      {conflict && remote && (
+        <Modal title="草稿已被他人更新" close={() => setConflict(undefined)}>
+          <div className="scroll">
+            <p>
+              「{conflict.title}」已由 {conflict.savedBy} 於{" "}
+              {when(conflict.savedAt)} 儲存為第 {conflict.saveNo} 次。你從第{" "}
+              {remote.saveNo} 次開始的修改尚未寫入。
+            </p>
+            <p>
+              載入對方版本會捨棄你的修改；覆蓋則會以你的內容取代對方的修改。不確定時，請先下載你的版本。
+            </p>
+          </div>
+          <footer>
+            <button onClick={() => save()}>下載我的 YAML</button>
+            <button
+              onClick={() => {
+                setConflict(undefined);
+                openDraft(conflict, "已載入最新草稿").catch((e) =>
+                  fail(String(e)),
+                );
+              }}
+            >
+              載入對方版本
+            </button>
+            <button
+              className="primary"
+              onClick={() => saveRemote(conflict.saveNo)}
+            >
+              以我的版本覆蓋
+            </button>
+          </footer>
+        </Modal>
+      )}
       {issues && (
         <Modal title="文件驗證" close={() => showIssues(false)}>
           <div className="scroll messages">
@@ -982,13 +1352,58 @@ function App({ initial }: { initial: Result }) {
         </Modal>
       )}
       {loading && <div className="busy">讀取中…</div>}
+      {relogin && me && (
+        <ReloginDialog
+          user={me}
+          onLogin={(u) => {
+            if (u.id !== me.id) {
+              // A different account: start over with its rights.
+              location.reload();
+              return;
+            }
+            setMe(u);
+            askLogin(false);
+          }}
+        />
+      )}
     </>
   );
 }
 const root = document.getElementById("root")!;
+const reactRoot = createRoot(root);
 async function start() {
   Object.assign(schema, await (await fetch("/schema")).json());
+  const database = await db.enabled();
+  let user: User | undefined;
+  if (database) {
+    user = await db.me();
+    if (!user) {
+      reactRoot.render(<LoginScreen onLogin={() => start()} />);
+      return;
+    }
+  }
+  const id = database ? draftFromHash() : "";
+  if (id) {
+    try {
+      const draft = await db.draft(id);
+      const initial = await request("/analyze", JSON.stringify(draft.doc));
+      reactRoot.render(
+        <App
+          key={user?.id}
+          initial={initial}
+          database={database}
+          initialRemote={remoteOf(draft)}
+          user={user}
+        />,
+      );
+      return;
+    } catch {
+      setDraftHash();
+    }
+  }
   const initial = await request("/open", await (await fetch("/sample")).text());
-  createRoot(root).render(<App initial={initial} />);
+  reactRoot.render(
+    <App key={user?.id} initial={initial} database={database} user={user} />,
+  );
 }
 start().catch((e) => (root.textContent = "載入失敗 " + e));

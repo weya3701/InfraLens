@@ -1,4 +1,4 @@
-schemaVersion: "4.2"
+schemaVersion: "4.3"
 machine:
   customer: ACME
   id: M01
@@ -7,12 +7,12 @@ machine:
   verifiedBy: ops-1
   verifiedAt: "2026-12-20T10:00:00+08:00"
   evidence: CHG-07
-racks: [{id: r1, name: Rack-01, capacityU: 8}]
+racks: [{id: r1, name: Rack-01, capacityU: 8, status: live}]
 devices:
-  - {id: h, kind: server, name: APP-01, rackId: r1, startU: 2, heightU: 2,
+  - {id: h, kind: server, name: APP-01, status: live, rackId: r1, startU: 2, heightU: 2,
      cpuCores: 16, ramGiB: 64, diskGiB: 2048, os: Linux, gpu: "1 GPU"}
-  - {id: sw, kind: switch, name: SW-01, rackId: r1, startU: 7, heightU: 1}
-  - {id: fw, kind: firewall, name: FW-01, rackId: r1, startU: 8, heightU: 1}
+  - {id: sw, kind: switch, name: SW-01, status: live, rackId: r1, startU: 7, heightU: 1}
+  - {id: fw, kind: firewall, name: FW-01, status: live, rackId: r1, startU: 8, heightU: 1}
 ports:
   - {id: e0, deviceId: h, name: eth0}
   - {id: e1, deviceId: h, name: eth1}

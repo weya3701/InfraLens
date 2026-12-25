@@ -12,6 +12,9 @@ import (
 	"strings"
 )
 
+// SchemaVersion is the document format this build writes.
+const SchemaVersion = "4.3"
+
 type Row = map[string]any
 type Document = map[string]any
 
@@ -19,8 +22,8 @@ type Document = map[string]any
 // @ denotes a typed reference, * a set, and | an enumeration.
 var Fields = map[string]string{
 	"machine":        "customer id state:planned|asBuilt ownerTeam verifiedBy? verifiedAt? evidence?",
-	"racks":          "name capacityU:int",
-	"devices":        "name kind:server|switch|firewall rackId?:@racks startU?:int heightU?:int cpuCores?:int ramGiB?:int diskGiB?:int os? gpu? model? serial?",
+	"racks":          "name capacityU:int status:planned|ordered|delivered|installed|live",
+	"devices":        "name kind:server|switch|firewall status:planned|ordered|delivered|installed|live rackId?:@racks startU?:int heightU?:int cpuCores?:int ramGiB?:int diskGiB?:int os? gpu? model? serial?",
 	"ports":          "name deviceId:@devices mac? speedMbps?:int",
 	"links":          "portA:@ports portB:@ports",
 	"networks":       "name zone:external|dmz|internal cidr vlanId?:int gateway?",
@@ -81,6 +84,13 @@ func Decode(data []byte) (Document, bool, error) {
 	if err := n.Decode(&d); err != nil || d == nil {
 		return nil, false, fmt.Errorf("無法解析 YAML，請檢查欄位、縮排與重複鍵")
 	}
+	return Upgrade(d)
+}
+
+// Upgrade migrates a decoded document (from YAML or stored JSON) to the
+// current format in place. Stored revisions are upgraded only when read.
+// The bool reports a 3.0 conversion that needs manual review.
+func Upgrade(d Document) (Document, bool, error) {
 	old := d["schemaVersion"] == "3.0"
 	if old {
 		for _, k := range []string{"repositories", "artifacts"} {
@@ -118,6 +128,9 @@ func Decode(data []byte) (Document, bool, error) {
 		if err := migrateDeviceLabels(d); err != nil {
 			return nil, false, err
 		}
+	}
+	if d["schemaVersion"] == "4.2" {
+		migrateStatus(d)
 	}
 	return d, old, nil
 }
@@ -363,8 +376,8 @@ func Analyze(d Document) Report {
 	c.Required = map[string][]string{}
 	c.Issues = []Issue{}
 	c.Stages = [][]string{}
-	if d["schemaVersion"] != "4.2" {
-		c.bad("V01", nil, "schemaVersion", "只接受 4.2，舊檔請由開啟 YAML 升級")
+	if d["schemaVersion"] != SchemaVersion {
+		c.bad("V01", nil, "schemaVersion", "只接受 "+SchemaVersion+"，舊檔請由開啟 YAML 升級")
 	}
 	allowed := map[string]bool{"machine": true, "schemaVersion": true}
 	for _, g := range Groups {
@@ -404,6 +417,7 @@ func Analyze(d Document) Report {
 		c.infrastructure()
 		c.resources()
 		c.plan()
+		c.lifecycle()
 	}
 	if c.Invalid() {
 		c.Sources = map[string]string{}
