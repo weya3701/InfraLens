@@ -379,3 +379,60 @@ test("machine without open drafts opens a new draft from the live version", asyn
   await expect(p.locator(".draft-badge")).toContainText("編輯 ");
   await expect(p.locator(".draft-badge")).toContainText("第 1 次儲存");
 });
+
+test("delete a draft machine; a live machine must be taken back first", async ({
+  page: p,
+}) => {
+  // 草稿階段的機台可直接刪除，編輯中的草稿改為離線副本
+  const customer = "E2E-delete-" + Date.now();
+  await createDraft(p, customer);
+  await button(p, "機台清單").click();
+  const dialog = list(p);
+  const row = (name: string) =>
+    dialog.locator(".machine-line", { hasText: name });
+  p.once("dialog", (d) => d.accept());
+  await row(customer).getByRole("button", { name: "刪除機台" }).click();
+  await expect(dialog.getByText(customer)).toHaveCount(0);
+  await expect(p.locator(".draft-badge")).toHaveCount(0);
+  await expect(p.locator("footer.status")).toContainText("機台已刪除");
+
+  // 已上線的機台：刪除鍵停用，退回規劃後才能刪除
+  const live = "E2E-live-" + Date.now();
+  const doc = (
+    await (
+      await p.request.post("/open", {
+        headers: { "X-InfraLens": "1" },
+        data: await (await p.request.get("/sample")).text(),
+      })
+    ).json()
+  ).doc;
+  const m = await (
+    await p.request.post("/api/machines", {
+      headers: { "X-InfraLens": "1" },
+      data: { customer: live, code: "M01", doc },
+    })
+  ).json();
+  const act = await p.request.post("/api/drafts/" + m.draft.id + "/activate", {
+    headers: { "X-InfraLens": "1" },
+    data: {
+      saveNo: 1,
+      items: [],
+      verifiedBy: "E2E",
+      verifiedAt: new Date().toISOString(),
+      evidence: "test",
+    },
+  });
+  expect(act.ok()).toBe(true);
+
+  await dialog.getByLabel("關閉").click();
+  await button(p, "機台清單").click();
+  const del = row(live).getByRole("button", { name: "刪除機台" });
+  await expect(del).toBeDisabled();
+  p.once("dialog", (d) => d.accept("建錯機台"));
+  await row(live).getByRole("button", { name: "退回規劃" }).click();
+  await expect(row(live)).toContainText("尚無線上版");
+  await expect(del).toBeEnabled();
+  p.once("dialog", (d) => d.accept());
+  await del.click();
+  await expect(dialog.getByText(live)).toHaveCount(0);
+});

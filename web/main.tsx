@@ -1220,6 +1220,11 @@ function App({
           user={me}
           current={d}
           openDraftId={remote?.id}
+          deleted={(id) => {
+            if (remote?.machineId !== id) return;
+            bind(undefined);
+            tell("機台已刪除，目前畫面保留為離線副本");
+          }}
           close={() => browse(false)}
           open={(draft) => {
             browse(false);

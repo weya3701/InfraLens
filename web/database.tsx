@@ -6,6 +6,8 @@ import {
   FolderOpen,
   Pencil,
   Plus,
+  Trash2,
+  Undo2,
 } from "lucide-react";
 import type { Doc } from "./core";
 import { Modal } from "./editor";
@@ -31,11 +33,14 @@ export function DatabaseDialog({
   close,
   open,
   view,
+  deleted,
 }: {
   user?: User;
   current: Doc;
   openDraftId?: string;
   close: () => void;
+  /** Called after a machine was deleted, with its id. */
+  deleted?: (machineId: string) => void;
   open: (draft: Draft) => void;
   view: (revision: Revision) => void;
 }) {
@@ -96,6 +101,39 @@ export function DatabaseDialog({
     const detail = await db.machine(m.id);
     const live = detail.revisions.find((r) => r.id === m.liveRevisionId);
     if (live) view(live);
+  }
+
+  // A live machine must be taken back to planning before it can be deleted.
+  async function unpublish(m: Machine) {
+    const reason = prompt(
+      "退回「" +
+        m.customer +
+        " / " +
+        m.code +
+        "」到規劃階段？\n線上版會下架（版本紀錄保留），退回前開啟的草稿將不能再上線。\n請填寫退回原因：",
+    );
+    if (reason === null) return;
+    if (!reason.trim()) return fail("請填寫退回原因");
+    await db.unpublish(m.id, reason.trim());
+    await refresh();
+  }
+  async function remove(m: Machine) {
+    if (
+      !confirm(
+        "確定刪除機台「" +
+          m.customer +
+          " / " +
+          m.code +
+          "」？" +
+          (m.openDrafts ? "\n" + m.openDrafts + " 份草稿會一併關閉。" : "") +
+          "\n刪除後無法從畫面復原。",
+      )
+    )
+      return;
+    await db.deleteMachine(m.id);
+    if (expanded === m.id) expand("");
+    deleted?.(m.id);
+    await refresh();
   }
 
   return (
@@ -177,6 +215,30 @@ export function DatabaseDialog({
                       >
                         <Eye />
                         線上版
+                      </button>
+                    )}
+                    {m.liveRevisionId && can(m.role, "approver") && (
+                      <button
+                        disabled={busy}
+                        title="下架線上版，退回規劃階段（之後才能刪除）"
+                        onClick={() => run(() => unpublish(m))}
+                      >
+                        <Undo2 />
+                        退回規劃
+                      </button>
+                    )}
+                    {user?.admin && (
+                      <button
+                        disabled={busy || !!m.liveRevisionId}
+                        title={
+                          m.liveRevisionId
+                            ? "已上線的機台須先退回規劃階段才能刪除"
+                            : "刪除此機台"
+                        }
+                        aria-label="刪除機台"
+                        onClick={() => run(() => remove(m))}
+                      >
+                        <Trash2 />
                       </button>
                     )}
                   </div>

@@ -35,13 +35,14 @@ type querier interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }
 
-// roleFor returns the actor's role on a machine's customer.
+// roleFor returns the actor's role on a machine's customer. Deleted
+// (archived) machines answer ErrNotFound.
 func roleFor(ctx context.Context, q querier, a Actor, machineID string) (string, error) {
 	var role *string
 	err := q.QueryRow(ctx, `
 SELECT ms.role FROM machines m
 LEFT JOIN memberships ms ON ms.customer_id = m.customer_id AND ms.user_id = $2
-WHERE m.id = $1`, machineID, a.ID).Scan(&role)
+WHERE m.id = $1 AND m.archived_at IS NULL`, machineID, a.ID).Scan(&role)
 	if err != nil {
 		return "", notFound(err)
 	}

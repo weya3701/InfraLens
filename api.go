@@ -121,7 +121,8 @@ func storeError(w http.ResponseWriter, err error) {
 		apiError(w, 403, err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		apiError(w, 404, err.Error())
-	case errors.Is(err, store.ErrExists), errors.Is(err, store.ErrClosed), errors.Is(err, store.ErrStaleBase):
+	case errors.Is(err, store.ErrExists), errors.Is(err, store.ErrClosed), errors.Is(err, store.ErrStaleBase),
+		errors.Is(err, store.ErrMachineLive), errors.Is(err, store.ErrMachineNotLive):
 		apiError(w, 409, err.Error())
 	case errors.Is(err, store.ErrNoBase):
 		apiError(w, 400, err.Error())
@@ -375,6 +376,30 @@ func (a *dbAPI) handler() http.Handler {
 			return
 		}
 		writeJSON(w, 200, detail)
+	}))
+	mux.HandleFunc("DELETE /api/machines/{id}", a.authID(func(w http.ResponseWriter, r *http.Request, actor store.Actor, id string) {
+		if err := a.store.DeleteMachine(r.Context(), actor, id); err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{})
+	}))
+	mux.HandleFunc("POST /api/machines/{id}/unpublish", a.authID(func(w http.ResponseWriter, r *http.Request, actor store.Actor, id string) {
+		var req struct{ Reason string }
+		if !readJSON(w, r, &req) {
+			return
+		}
+		req.Reason = strings.TrimSpace(req.Reason)
+		if req.Reason == "" || len(req.Reason) > 500 {
+			apiError(w, 400, "請填寫退回原因（500 字以內）")
+			return
+		}
+		m, err := a.store.Unpublish(r.Context(), actor, id, req.Reason)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, 200, m)
 	}))
 	mux.HandleFunc("POST /api/machines/{id}/drafts", a.authID(func(w http.ResponseWriter, r *http.Request, actor store.Actor, id string) {
 		var req struct {
