@@ -45,7 +45,7 @@ func latestMigration() string {
 	return latest
 }
 
-const version = "1.1.0"
+const version = "1.2.0"
 
 func handler(host string, api *dbAPI) http.Handler {
 	apiHandler := api.handler()
