@@ -46,3 +46,7 @@ db-backup:
 .PHONY: db-gotest
 db-gotest: web
 	infra/scripts/db.sh gotest
+
+.PHONY: db-e2e
+db-e2e: build
+	infra/scripts/db.sh e2e

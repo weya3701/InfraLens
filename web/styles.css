@@ -575,3 +575,80 @@ pre {
   display: block;
   padding: 4px 17px;
 }
+
+/* 資料庫模式 */
+.draft-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--faint);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 280px;
+}
+.draft-badge svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.database {
+  min-width: min(640px, 80vw);
+}
+.database form {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.database form label {
+  flex: 1 1 160px;
+}
+.database .machines {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  border-top: 1px solid var(--line);
+}
+.database .machines > li {
+  border-bottom: 1px solid var(--line);
+}
+.machine-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 4px;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.machine-row small {
+  margin-left: auto;
+  color: var(--faint);
+}
+.drafts {
+  display: grid;
+  gap: 8px;
+  padding: 0 4px 12px 28px;
+}
+.draft-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.draft-row .grow {
+  display: grid;
+}
+.draft-row small,
+.drafts > small {
+  color: var(--faint);
+}
+.db-error {
+  color: #b42318;
+  white-space: pre-wrap;
+}

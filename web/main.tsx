@@ -39,6 +39,7 @@ import {
   SquareStack,
   FileText,
   Monitor,
+  CloudUpload,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -60,6 +61,17 @@ import {
 } from "./core";
 import { type Edit, Modal, Editor, empty } from "./editor";
 import { diagram, exportImages } from "./diagram";
+import { DatabaseDialog } from "./database";
+import {
+  ApiError,
+  db,
+  draftFromHash,
+  remoteOf,
+  setDraftHash,
+  when,
+  type Draft,
+  type Remote,
+} from "./db";
 import "./styles.css";
 
 const icons: Record<string, LucideIcon> = {
@@ -282,7 +294,15 @@ function Canvas({
   );
 }
 
-function App({ initial }: { initial: Result }) {
+function App({
+  initial,
+  database,
+  initialRemote,
+}: {
+  initial: Result;
+  database: boolean;
+  initialRemote?: Remote;
+}) {
   const [data, setData] = useState(initial),
     [sel, select] = useState(
       initial.doc.software.find((a: Row) => a.kind === "inHouse")?.id ||
@@ -295,10 +315,15 @@ function App({ initial }: { initial: Result }) {
   const [edit, openEditor] = useState<Edit>(),
     [error, fail] = useState(""),
     [issues, showIssues] = useState(false),
-    [notice, tell] = useState("範例文件"),
+    [notice, tell] = useState(
+      initialRemote ? "已開啟草稿「" + initialRemote.title + "」" : "範例文件",
+    ),
     [loading, wait] = useState(false);
   const [left, showLeft] = useState(true),
     [right, showRight] = useState(true);
+  const [remote, bind] = useState<Remote | undefined>(initialRemote),
+    [browsing, browse] = useState(false),
+    [conflict, setConflict] = useState<Draft>();
   const [expanded, expand] = useState<string[]>(["devices", "services"]);
   const file = useRef<HTMLInputElement>(null);
   const { doc: d, report: p } = data,
@@ -328,7 +353,9 @@ function App({ initial }: { initial: Result }) {
     if (dirty) queue({ run });
     else run();
   }
-  function reset(next: Result, changed: boolean, tip: string) {
+  function reset(next: Result, changed: boolean, tip: string, draft?: Remote) {
+    bind(draft);
+    setDraftHash(draft?.id);
     closeFile(false);
     remount((n) => n + 1);
     setData(next);
@@ -368,6 +395,31 @@ function App({ initial }: { initial: Result }) {
       name + ".yaml",
     );
     tell("已送出下載，請確認已保存 YAML");
+  }
+  async function openDraft(draft: Draft, tip = "已開啟草稿") {
+    const res = await request("/analyze", JSON.stringify(draft.doc));
+    reset(res, false, tip + "「" + draft.title + "」", remoteOf(draft));
+  }
+  // Saves the editor document as the next save of the bound draft. saveNo is
+  // the save the user started from; a newer save on the server is a conflict.
+  async function saveRemote(saveNo = remote?.saveNo) {
+    if (!remote || saveNo === undefined) return;
+    wait(true);
+    try {
+      const saved = await db.save(remote.id, saveNo, d);
+      const res = await request("/analyze", JSON.stringify(saved.doc));
+      setData({ ...res, legacy: false });
+      bind(remoteOf(saved));
+      mark(false);
+      setConflict(undefined);
+      tell("已儲存至資料庫，第 " + saved.saveNo + " 次儲存");
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && e.body.current)
+        setConflict(e.body.current);
+      else fail(e instanceof Error ? e.message : String(e));
+    } finally {
+      wait(false);
+    }
   }
   async function apply(value?: Row) {
     const { group: g, id, fresh } = edit || { group, id: sel, fresh: false };
@@ -535,6 +587,21 @@ function App({ initial }: { initial: Result }) {
               {m.customer} <small>/</small> {m.id}
             </button>
             <span className={"state " + m.state}>{terms[m.state]}</span>
+            {remote && (
+              <span
+                className="draft-badge"
+                title={
+                  "由 " +
+                  remote.savedBy +
+                  " 於 " +
+                  when(remote.savedAt) +
+                  " 儲存"
+                }
+              >
+                <Database />
+                {remote.title} · 第 {remote.saveNo} 次儲存
+              </span>
+            )}
           </>
         )}
         <div className="grow" />
@@ -562,8 +629,24 @@ function App({ initial }: { initial: Result }) {
           <FolderOpen />
           開啟
         </button>
+        {database && (
+          <button disabled={loading} onClick={() => browse(true)}>
+            <Database />
+            資料庫
+          </button>
+        )}
         {!closed && (
           <>
+            {remote && (
+              <button
+                className="primary"
+                disabled={!!pending.length || loading}
+                onClick={() => saveRemote()}
+              >
+                <CloudUpload />
+                儲存草稿{dirty ? " *" : ""}
+              </button>
+            )}
             <button
               className="outline"
               disabled={!!pending.length || loading}
@@ -583,6 +666,8 @@ function App({ initial }: { initial: Result }) {
               onClick={() =>
                 proceed(() => {
                   mark(false);
+                  bind(undefined);
+                  setDraftHash();
                   closeFile(true);
                   setData(initial);
                   select("machine");
@@ -890,7 +975,9 @@ function App({ initial }: { initial: Result }) {
       {queued && (
         <Modal title="尚有未確認存檔的變更" close={() => queue(undefined)}>
           <div className="scroll">
-            請先下載 YAML 並確認保存，或放棄目前工作。
+            {remote
+              ? "請先儲存草稿，或放棄目前工作。"
+              : "請先下載 YAML 並確認保存，或放棄目前工作。"}
             {pending.length > 0 && "舊檔尚未核對完畢，請取消並完成核對後另存。"}
           </div>
           <footer>
@@ -908,10 +995,11 @@ function App({ initial }: { initial: Result }) {
               disabled={!!pending.length}
               onClick={() => {
                 queue(undefined);
-                save();
+                if (remote) saveRemote();
+                else save();
               }}
             >
-              下載並留在此頁
+              {remote ? "儲存草稿並留在此頁" : "下載並留在此頁"}
             </button>
           </footer>
         </Modal>
@@ -955,6 +1043,52 @@ function App({ initial }: { initial: Result }) {
           save={apply}
         />
       )}
+      {browsing && (
+        <DatabaseDialog
+          current={d}
+          openDraftId={remote?.id}
+          close={() => browse(false)}
+          open={(draft) => {
+            browse(false);
+            proceed(() => {
+              openDraft(draft).catch((e) => fail(String(e)));
+            });
+          }}
+        />
+      )}
+      {conflict && remote && (
+        <Modal title="草稿已被他人更新" close={() => setConflict(undefined)}>
+          <div className="scroll">
+            <p>
+              「{conflict.title}」已由 {conflict.savedBy} 於{" "}
+              {when(conflict.savedAt)} 儲存為第 {conflict.saveNo} 次。你從第{" "}
+              {remote.saveNo} 次開始的修改尚未寫入。
+            </p>
+            <p>
+              載入對方版本會捨棄你的修改；覆蓋則會以你的內容取代對方的修改。不確定時，請先下載你的版本。
+            </p>
+          </div>
+          <footer>
+            <button onClick={() => save()}>下載我的 YAML</button>
+            <button
+              onClick={() => {
+                setConflict(undefined);
+                openDraft(conflict, "已載入最新草稿").catch((e) =>
+                  fail(String(e)),
+                );
+              }}
+            >
+              載入對方版本
+            </button>
+            <button
+              className="primary"
+              onClick={() => saveRemote(conflict.saveNo)}
+            >
+              以我的版本覆蓋
+            </button>
+          </footer>
+        </Modal>
+      )}
       {issues && (
         <Modal title="文件驗證" close={() => showIssues(false)}>
           <div className="scroll messages">
@@ -988,7 +1122,25 @@ function App({ initial }: { initial: Result }) {
 const root = document.getElementById("root")!;
 async function start() {
   Object.assign(schema, await (await fetch("/schema")).json());
+  const database = await db.enabled();
+  const id = database ? draftFromHash() : "";
+  if (id) {
+    try {
+      const draft = await db.draft(id);
+      const initial = await request("/analyze", JSON.stringify(draft.doc));
+      createRoot(root).render(
+        <App
+          initial={initial}
+          database={database}
+          initialRemote={remoteOf(draft)}
+        />,
+      );
+      return;
+    } catch {
+      setDraftHash();
+    }
+  }
   const initial = await request("/open", await (await fetch("/sample")).text());
-  createRoot(root).render(<App initial={initial} />);
+  createRoot(root).render(<App initial={initial} database={database} />);
 }
 start().catch((e) => (root.textContent = "載入失敗 " + e));

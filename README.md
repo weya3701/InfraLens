@@ -59,7 +59,7 @@
 
 ## 資料庫（開發中）
 
-多人編輯與凍版功能將改以 PostgreSQL 18 保存資料。設定 `DATABASE_URL`（或 `-database-url`）後，程式啟動時會連線並檢查資料表版本，另提供 `/api/*` 管理機台與草稿；未設定時維持離線 YAML 模式。目前介面尚未改用資料庫。建置、啟動、API 與腳本說明見 [infra/README.md](infra/README.md)。
+多人編輯與凍版功能將改以 PostgreSQL 18 保存資料。設定 `DATABASE_URL`（或 `-database-url`）後，程式啟動時會連線並檢查資料表版本，頂端會出現「資料庫」按鈕，可登錄機台、建立與開啟草稿，並以「儲存草稿」寫回資料庫；未設定時維持離線 YAML 模式。草稿網址帶有 `#draft=<ID>`，重新整理或換電腦開啟同一網址仍會回到該草稿。建置、啟動、API 與腳本說明見 [infra/README.md](infra/README.md)。
 
 ```sh
 infra/scripts/db.sh up                          # 啟動資料庫並印出 DATABASE_URL

@@ -167,22 +167,40 @@ cmd_test() {
 }
 
 # 建立全新的 infralens_test 資料庫、套用 migration，再執行 Go 測試（含資料庫整合測試）
-cmd_gotest() {
-  require_docker; load_env
-  local test_db=infralens_test
+TEST_DB=infralens_test
+test_db_url() {
+  echo "postgres://infralens_app:${INFRALENS_APP_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/${TEST_DB}?sslmode=disable"
+}
+
+prepare_test_db() {
   compose up -d "$SERVICE" >/dev/null
   wait_healthy
-  log "重建測試資料庫 $test_db"
+  log "重建測試資料庫 $TEST_DB"
   psql_as super -X -q \
-    -c "DROP DATABASE IF EXISTS $test_db WITH (FORCE)" \
-    -c "CREATE DATABASE $test_db OWNER infralens_owner"
-  TARGET_DB=$test_db psql_as super -X -q -v db="$test_db" -f /infralens/shared/database-privileges.sql
-  TARGET_DB=$test_db cmd_migrate
+    -c "DROP DATABASE IF EXISTS $TEST_DB WITH (FORCE)" \
+    -c "CREATE DATABASE $TEST_DB OWNER infralens_owner"
+  TARGET_DB=$TEST_DB psql_as super -X -q -v db="$TEST_DB" -f /infralens/shared/database-privileges.sql
+  TARGET_DB=$TEST_DB cmd_migrate
+}
+
+cmd_gotest() {
+  require_docker; load_env
+  prepare_test_db
   log "執行 go test"
   (
     cd "$INFRA_DIR/.."
-    INFRALENS_TEST_DATABASE_URL="postgres://infralens_app:${INFRALENS_APP_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/${test_db}?sslmode=disable" \
-      go test "$@" ./...
+    INFRALENS_TEST_DATABASE_URL="$(test_db_url)" go test "$@" ./...
+  )
+}
+
+# 重建 infralens_test 資料庫後，以資料庫模式執行 Playwright（含 tests/database.spec.ts）
+cmd_e2e() {
+  require_docker; load_env
+  prepare_test_db
+  log "執行 Playwright"
+  (
+    cd "$INFRA_DIR/.."
+    INFRALENS_E2E_DATABASE_URL="$(test_db_url)" npx playwright test "$@"
   )
 }
 
@@ -236,6 +254,7 @@ usage() {
   migrate            套用 postgres/migrations 中尚未執行的 SQL
   test               執行煙霧測試（交易內執行並回滾）
   gotest [參數]      重建 infralens_test 資料庫並執行 go test（參數轉給 go test）
+  e2e [參數]         重建 infralens_test 資料庫並以資料庫模式執行 Playwright（需先 make build）
   url                顯示服務用的 DATABASE_URL
   backup             以 pg_dump 備份至 infra/backups/
   restore <檔案>     以備份檔覆蓋資料庫
@@ -246,7 +265,7 @@ EOF
 main() {
   local cmd="${1:-help}"; shift || true
   case "$cmd" in
-    up|down|status|logs|psql|migrate|test|gotest|url|backup|restore|reset) "cmd_$cmd" "$@" ;;
+    up|down|status|logs|psql|migrate|test|gotest|e2e|url|backup|restore|reset) "cmd_$cmd" "$@" ;;
     help|-h|--help) usage ;;
     *) usage; exit 1 ;;
   esac

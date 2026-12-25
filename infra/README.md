@@ -2,7 +2,7 @@
 
 以 Docker 建置開發用 PostgreSQL 18，依「InfraLens 資料庫層設計」文件的方案 A（管理資訊放關聯表，機台內容以整份 JSONB 快照保存）。
 
-Go 服務設定 `DATABASE_URL` 後會連線並提供 `/api/*`；未設定時維持現有的離線 YAML 模式。前端介面尚未改用資料庫。
+Go 服務設定 `DATABASE_URL` 後會連線並提供 `/api/*`，介面也會切換為可儲存草稿的資料庫模式；未設定時維持現有的離線 YAML 模式。
 
 ## 需求
 
@@ -32,6 +32,7 @@ infra/scripts/db.sh test   # 煙霧測試：草稿儲存、上線、跨機台引
 | `migrate` | 套用 `postgres/migrations` 中尚未執行的 SQL |
 | `test` | 執行 `postgres/tests/smoke.sql`，全部在交易內執行後回滾 |
 | `gotest [參數]` | 重建 `infralens_test` 資料庫、套用 migration，再執行 `go test ./...`（含資料庫整合測試） |
+| `e2e [參數]` | 重建 `infralens_test` 資料庫後，以資料庫模式執行 Playwright（含 `tests/database.spec.ts`），需先 `make build` |
 | `url` | 顯示服務用的 `DATABASE_URL` |
 | `backup` | 以 `pg_dump -Fc` 備份至 `infra/backups/` |
 | `restore <檔案>` | 以備份檔覆蓋資料庫，需輸入 yes 確認 |
@@ -83,6 +84,14 @@ DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disa
 - 也可用 `-database-url` 參數。啟動時以 `infralens_app` 連線，並比對 `infralens_meta.schema_migrations` 的最新版本與程式內嵌的 migration。資料庫落後時拒絕啟動並提示執行 `migrate`；服務不會自動升級資料表。
 - 尚未實作登入。操作者暫時記為啟動程式的本機使用者（`users.subject = local|<使用者名稱>`），程式仍只接受 loopback 位址。
 - SQL 與交易集中在 `internal/store`，`internal/model` 維持純驗證。寫入前會以 `model.Analyze` 驗證文件，並以資料表的客戶名稱與機台代號覆寫文件中的 `machine.customer`、`machine.id`。
+
+### 介面
+
+- 頂端「資料庫」按鈕開啟機台清單：可登錄機台，展開後查看開啟中的草稿，或以目前文件／線上版建立草稿。
+- 開啟草稿後，頂端顯示草稿名稱與儲存次數，並出現「儲存草稿」。網址帶 `#draft=<ID>`，重新整理仍會回到該草稿。
+- 儲存時若他人已先儲存，會列出對方的儲存者與時間，可選擇「載入對方版本」（捨棄自己的修改）、「以我的版本覆蓋」或先下載自己的 YAML。逐物件自動合併尚未實作。
+- 伺服器驗證失敗時顯示問題清單，畫面保留使用者的修改。
+- 開啟 YAML、載入範例或新增機台會脫離目前草稿，回到離線編輯。
 
 ### API
 
