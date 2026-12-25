@@ -260,14 +260,6 @@ h3 button {
 .device-entry > .entry {
   font-weight: 600;
 }
-.device-children {
-  margin: 0 0 10px 20px;
-  border-left: 1px solid var(--line);
-  padding-left: 7px;
-}
-.device-children .entry {
-  padding-left: 8px;
-}
 .device-list-heading {
   display: flex;
   align-items: center;
@@ -279,10 +271,6 @@ h3 button {
 .device-list-heading button {
   padding: 4px;
   color: var(--blue);
-}
-.device-empty {
-  display: block;
-  padding: 3px 8px 8px;
 }
 .device-management {
   padding: 0 16px 16px;

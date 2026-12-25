@@ -170,8 +170,14 @@ test("each device manages its own installations and labels", async ({
 }) => {
   const device = (id: string) =>
     p.locator('.catalog [data-device-id="' + id + '"]');
-  await expect(device("h")).toContainText("Inference 2.3.1");
+  await expect(device("h")).toHaveText("APP-01");
+  await expect(p.locator(".catalog")).not.toContainText("軟體安裝");
+  await expect(p.locator(".catalog")).not.toContainText("資源標籤");
   await expect(device("sw")).not.toContainText("Inference");
+  await p.getByTitle("APP-01", { exact: true }).click();
+  await expect(
+    p.getByRole("region", { name: "軟體安裝清單", exact: true }),
+  ).toContainText("Inference 2.3.1");
   await p.getByTitle("SW-01", { exact: true }).click();
   await expect(
     p.getByRole("region", { name: "軟體安裝清單", exact: true }),
@@ -195,8 +201,7 @@ test("each device manages its own installations and labels", async ({
   await p.locator('[name="version"]').fill("1.0");
   await p.locator('[name="runtime"]').fill("Embedded");
   await apply(p);
-  await expect(device("sw")).toContainText("Switch Agent 1.0");
-  await expect(device("sw")).toContainText("交換器設定");
+  await expect(device("sw")).toHaveText("SW-01");
   await expect(device("h")).not.toContainText("Switch Agent");
   await button(p, "返回SW-01").click();
   await expect(
@@ -205,6 +210,28 @@ test("each device manages its own installations and labels", async ({
   await expect(
     p.getByRole("region", { name: "資源標籤清單", exact: true }),
   ).toContainText("交換器設定");
+  await p
+    .getByRole("region", { name: "軟體安裝清單", exact: true })
+    .getByRole("button", { name: /Switch Agent 1.0/ })
+    .click();
+  await button(p, "編輯軟體安裝").click();
+  await p.locator('[name="version"]').fill("1.1");
+  await apply(p);
+  await button(p, "返回SW-01").click();
+  await p
+    .getByRole("region", { name: "資源標籤清單", exact: true })
+    .getByRole("button", { name: /交換器設定/ })
+    .click();
+  await button(p, "編輯資源標籤").click();
+  await p.locator('[name="name"]').fill("交換器設定更新");
+  await apply(p);
+  await button(p, "返回SW-01").click();
+  await expect(
+    p.getByRole("region", { name: "軟體安裝清單", exact: true }),
+  ).toContainText("Switch Agent 1.1");
+  await expect(
+    p.getByRole("region", { name: "資源標籤清單", exact: true }),
+  ).toContainText("交換器設定更新");
   await p.getByPlaceholder("搜尋名稱、IP、ID").fill("Switch Agent");
   await expect(device("sw")).toBeVisible();
   await expect(device("h")).toHaveCount(0);
@@ -215,23 +242,25 @@ test("each device manages its own installations and labels", async ({
   const saved = readFileSync(await (await pending).path());
   expect(saved.toString()).toContain("4.2");
   await button(p, "確認已保存").click();
-  await p
-    .locator("input[type=file]")
-    .setInputFiles({
-      name: "devices.yaml",
-      mimeType: "text/plain",
-      buffer: saved,
-    });
+  await p.locator("input[type=file]").setInputFiles({
+    name: "devices.yaml",
+    mimeType: "text/plain",
+    buffer: saved,
+  });
   await p.getByTitle("SW-01", { exact: true }).click();
   await expect(
     p.getByRole("region", { name: "軟體安裝清單", exact: true }),
-  ).toContainText("Switch Agent 1.0");
+  ).toContainText("Switch Agent 1.1");
   await expect(
     p.getByRole("region", { name: "資源標籤清單", exact: true }),
-  ).toContainText("交換器設定");
+  ).toContainText("交換器設定更新");
 });
 test("cyclic deployment allows draft only", async ({ page: p }) => {
-  await p.getByTitle("PostgreSQL 16").click();
+  await p.getByTitle("APP-01", { exact: true }).click();
+  await p
+    .getByRole("region", { name: "軟體安裝清單", exact: true })
+    .getByRole("button", { name: /PostgreSQL 16/ })
+    .click();
   await button(p, "編輯軟體安裝").click();
   await p.getByLabel("Inference 2.3.1 (infer)").check();
   await apply(p);

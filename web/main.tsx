@@ -299,11 +299,7 @@ function App({ initial }: { initial: Result }) {
     [loading, wait] = useState(false);
   const [left, showLeft] = useState(true),
     [right, showRight] = useState(true);
-  const [expanded, expand] = useState<string[]>([
-    "devices",
-    "services",
-    ...initial.doc.devices.map((a: Row) => "device:" + a.id),
-  ]);
+  const [expanded, expand] = useState<string[]>(["devices", "services"]);
   const file = useRef<HTMLInputElement>(null);
   const { doc: d, report: p } = data,
     m = d.machine,
@@ -414,14 +410,7 @@ function App({ initial }: { initial: Result }) {
     );
     if (value && g !== "machine" && !id) {
       setView(destination[g]);
-      expand([
-        ...new Set([
-          ...expanded,
-          g,
-          "devices",
-          "device:" + (deviceId || value.id),
-        ]),
-      ]);
+      expand([...new Set([...expanded, g, "devices"])]);
       find("");
     }
   }
@@ -430,10 +419,7 @@ function App({ initial }: { initial: Result }) {
     select(id);
     showRight(true);
     const deviceId = types[id] === "devices" ? id : rows[id].deviceId;
-    if (deviceId)
-      expand((current) => [
-        ...new Set([...current, "devices", "device:" + deviceId]),
-      ]);
+    if (deviceId) expand((current) => [...new Set([...current, "devices"])]);
     if (view === "overview" && types[id] === "links") setView("network");
   }
   function display(k: string, t: string, a: any): ReactNode {
@@ -527,53 +513,6 @@ function App({ initial }: { initial: Result }) {
                 <span>{label(a.id)}</span>
                 {pending.includes(a.id) && "待核對"}
               </button>
-              {g === "devices" &&
-                (expanded.includes("device:" + a.id) || search) && (
-                  <div className="device-children">
-                    {["software", "resourceLabels"].map((type) => (
-                      <div key={type}>
-                        <div className="device-list-heading">
-                          <span>
-                            {groups[type]}{" "}
-                            <small>{children(a.id, type).length}</small>
-                          </span>
-                          <button
-                            title={"在 " + label(a.id) + " 新增" + groups[type]}
-                            onClick={() =>
-                              openEditor({ group: type, deviceId: a.id })
-                            }
-                          >
-                            <Plus />
-                          </button>
-                        </div>
-                        {children(a.id, type)
-                          .filter((child: Row) => matches(a) || matches(child))
-                          .map((child: Row) => (
-                            <button
-                              key={child.id}
-                              title={label(child.id)}
-                              className={
-                                "entry " + (child.id === sel ? "on" : "")
-                              }
-                              onClick={() => pick(child.id)}
-                            >
-                              <span>
-                                {type === "resourceLabels"
-                                  ? child.name
-                                  : label(child.id)}
-                              </span>
-                              {pending.includes(child.id) && "待核對"}
-                            </button>
-                          ))}
-                        {!children(a.id, type).length && (
-                          <small className="device-empty">
-                            尚無{groups[type]}
-                          </small>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
             </div>
           ))}
       </div>
