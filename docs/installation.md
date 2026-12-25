@@ -1,0 +1,195 @@
+# 安裝、建置與啟動
+
+本文件說明 InfraLens 執行所需的環境、從原始碼建置的步驟，以及兩種啟動方式：
+
+| 模式       | 用途                                       | 需要資料庫          | 需要登入 |
+| ---------- | ------------------------------------------ | ------------------- | -------- |
+| 離線模式   | 單人在本機編輯一份 YAML，下載保存          | 否                  | 否       |
+| 資料庫模式 | 多人共用機台資料、草稿、下單凍版與分批上線 | 是（PostgreSQL 18） | 是       |
+
+兩種模式使用同一個執行檔。啟動時有設定 `DATABASE_URL`（或 `-database-url`）就進入資料庫模式，否則為離線模式。
+
+## 1. 系統需求
+
+### 執行環境
+
+| 項目       | 需求                                                                           | 說明                                                                  |
+| ---------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| 作業系統   | macOS（Apple Silicon 或 Intel）、Linux                                         | Windows 可執行離線模式；資料庫腳本需要 bash，請在 WSL 2 內操作        |
+| 瀏覽器     | 桌面版 Chrome、Edge、Firefox 或 Safari 的近期版本                              | 不支援手機版面                                                        |
+| 網路       | 只需本機連線                                                                   | 服務只接受 `127.0.0.1`，執行期間不需要外網                            |
+| Docker     | Docker Desktop 或 Docker Engine，含 Docker Compose v2（`docker compose` 指令） | 只有資料庫模式需要                                                    |
+| 命令列工具 | bash、openssl、shasum                                                          | macOS 內建；Linux 請確認已安裝 `openssl` 與提供 `shasum` 的 perl 套件 |
+| 連接埠     | 資料庫預設 `5432`；InfraLens 預設隨機埠，可用 `-addr` 指定                     | 只綁定 `127.0.0.1`，不對外開放                                        |
+
+資料庫由 `infra/docker-compose.yml` 啟動官方 `postgres:18.7` 映像檔，資料保存在 Docker 資料卷 `infralens-pgdata`。
+
+### 建置環境（從原始碼建置時才需要）
+
+| 工具    | 版本      |
+| ------- | --------- |
+| Go      | 1.25 以上 |
+| Node.js | 24        |
+| npm     | 11        |
+
+第一次安裝依賴需要能連到 npm 與 Go 的套件來源。前端產物會內嵌進執行檔，建置完成後執行期間不再需要 Node.js 或 Go。
+
+## 2. 建置
+
+在專案根目錄執行：
+
+```sh
+npm ci            # 安裝前端依賴（第一次或 package-lock.json 變更後）
+make build        # 建置前端並編譯 bin/infralens
+```
+
+`make build` 等同於：
+
+```sh
+npm run build                              # 型別檢查並輸出 dist/app.js、dist/app.css
+go build -trimpath -o bin/infralens .      # 內嵌前端與範例，輸出單一執行檔
+```
+
+Windows 原生環境請指定輸出檔名 `bin/infralens.exe`。要替其他平台建置時，先在本機執行 `npm run build`，再以 `GOOS`、`GOARCH` 交叉編譯，例如：
+
+```sh
+GOOS=linux GOARCH=amd64 go build -trimpath -o bin/infralens-linux-amd64 .
+```
+
+### 驗證建置
+
+```sh
+make test                  # go vet 與單元測試（不需要資料庫）
+infra/scripts/db.sh gotest # 含資料庫整合測試，會建立獨立的 infralens_test 資料庫
+```
+
+## 3. 啟動：離線模式
+
+```sh
+./bin/infralens
+```
+
+程式在 `127.0.0.1` 的隨機埠啟動，並嘗試開啟預設瀏覽器，終端機會印出網址：
+
+```
+InfraLens 0.1.0 http://127.0.0.1:53712
+資料庫：未設定，使用離線模式
+```
+
+離線模式的操作方式見專案根目錄的 [README](../README.md)。資料只存在瀏覽器分頁，請記得下載 YAML 保存。
+
+## 4. 啟動：資料庫模式
+
+### 4.1 第一次設定
+
+```sh
+# 1. 啟動資料庫。第一次執行會建立 infra/.env 並產生三組隨機密碼，
+#    接著等待資料庫就緒、套用資料表 migration，最後印出 DATABASE_URL。
+infra/scripts/db.sh up
+
+# 2. 確認資料庫運作正常（建立測試資料後全部回滾，不留下資料）
+infra/scripts/db.sh test
+
+# 3. 建置程式
+make build
+
+# 4. 取得連線字串並建立第一個系統管理員（提示輸入兩次密碼，不會顯示在畫面上）
+export $(infra/scripts/db.sh url | grep -o 'DATABASE_URL=.*')
+./bin/infralens -create-admin admin
+```
+
+`infra/.env` 內含資料庫密碼，已列入 `.gitignore`，請勿提交或分享。密碼規則與帳號格式見 [管理者手冊](admin-guide.md#帳號規則)。
+
+需要以腳本建立管理員時，可改用環境變數提供密碼：
+
+```sh
+INFRALENS_PASSWORD='至少十個字元的密碼' ./bin/infralens -create-admin admin
+```
+
+### 4.2 啟動服務
+
+```sh
+export $(infra/scripts/db.sh url | grep -o 'DATABASE_URL=.*')
+./bin/infralens -no-open -addr 127.0.0.1:8787
+```
+
+看到下列訊息代表已連上資料庫：
+
+```
+InfraLens 0.1.0 http://127.0.0.1:8787
+資料庫：已連線，結構版本 0002_auth
+```
+
+在同一台電腦以瀏覽器開啟 <http://127.0.0.1:8787>，以管理員帳號登入。
+
+### 4.3 啟動參數
+
+| 參數                   | 預設                    | 說明                                                                                |
+| ---------------------- | ----------------------- | ----------------------------------------------------------------------------------- |
+| `-addr`                | `127.0.0.1:0`           | 監聽位址，只接受 IPv4 loopback。`:0` 代表隨機埠                                     |
+| `-no-open`             | 關閉                    | 不自動開啟瀏覽器                                                                    |
+| `-database-url`        | 環境變數 `DATABASE_URL` | PostgreSQL 連線字串（使用 `infralens_app` 帳號）。空白時為離線模式                  |
+| `-create-admin <帳號>` | —                       | 建立系統管理員後結束，不啟動服務。密碼取自 `INFRALENS_PASSWORD`，未設定時互動式輸入 |
+
+### 4.4 日常啟動與停止
+
+| 動作           | 指令                                                         |
+| -------------- | ------------------------------------------------------------ |
+| 啟動資料庫     | `infra/scripts/db.sh up`（已建立時只會啟動並檢查 migration） |
+| 啟動 InfraLens | 見 4.2                                                       |
+| 停止 InfraLens | 在終端機按 Ctrl+C。停止前請先在畫面上「儲存草稿」            |
+| 停止資料庫     | `infra/scripts/db.sh down`（保留資料卷，下次 `up` 資料仍在） |
+| 查看資料庫狀態 | `infra/scripts/db.sh status`                                 |
+| 查看資料庫日誌 | `infra/scripts/db.sh logs`                                   |
+
+也可以使用 Makefile 的對應目標：`make db-up`、`make db-down`、`make db-status`、`make db-test`。
+
+### 4.5 升級版本
+
+取得新版程式碼後：
+
+```sh
+infra/scripts/db.sh backup     # 先備份
+infra/scripts/db.sh migrate    # 套用新的資料表 migration
+make build
+```
+
+服務啟動時會比對資料庫結構版本與程式需要的版本，不會自動升級資料表。版本不符時會拒絕啟動並提示原因。
+
+## 5. 資料庫管理腳本
+
+`infra/scripts/db.sh <指令>`：
+
+| 指令                       | 說明                                                                                    |
+| -------------------------- | --------------------------------------------------------------------------------------- |
+| `up`                       | 啟動資料庫，等待就緒並套用 migration，最後印出 `DATABASE_URL`                           |
+| `down`                     | 停止並移除容器，保留資料卷                                                              |
+| `status`                   | 容器狀態與已套用的 migration                                                            |
+| `logs`                     | 追蹤資料庫日誌                                                                          |
+| `psql [app\|owner\|super]` | 開啟互動式 psql，預設使用服務帳號                                                       |
+| `migrate`                  | 套用尚未執行的 migration                                                                |
+| `test`                     | 資料庫煙霧測試（交易內執行並回滾）                                                      |
+| `gotest [參數]`            | 重建 `infralens_test` 資料庫並執行 `go test ./...`                                      |
+| `e2e [參數]`               | 重建 `infralens_test`、建立測試管理員，以資料庫模式執行 Playwright（需先 `make build`） |
+| `url`                      | 顯示服務用的 `DATABASE_URL`                                                             |
+| `backup`                   | 以 `pg_dump` 備份至 `infra/backups/`                                                    |
+| `restore <檔案>`           | 以備份檔覆蓋資料庫（需輸入 `yes` 確認）                                                 |
+| `reset`                    | 刪除資料卷並重建，所有資料會消失（需輸入 `yes` 確認）                                   |
+
+需要確認的指令可以加 `YES=1` 略過確認。資料庫設定細節見 [infra/README.md](../infra/README.md)。
+
+## 6. 疑難排解
+
+| 訊息或狀況                                              | 原因與處理                                                                                                                   |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `Docker daemon 未啟動，請先開啟 Docker Desktop`         | 啟動 Docker Desktop（或 `systemctl start docker`）後重試                                                                     |
+| `資料庫在 120 秒內沒有就緒`                             | 以 `infra/scripts/db.sh logs` 查看原因，常見為磁碟空間不足或連接埠被占用                                                     |
+| 連接埠 5432 已被占用                                    | 修改 `infra/.env` 的 `POSTGRES_PORT`，重新執行 `up`，並使用新的 `DATABASE_URL`                                               |
+| `資料庫尚未初始化` 或 `資料庫版本 … 落後於程式需要的 …` | 執行 `infra/scripts/db.sh migrate`                                                                                           |
+| `資料庫版本 … 比程式新`                                 | 程式版本較舊，請更新並重新建置                                                                                               |
+| `無法連線資料庫`                                        | 確認資料庫已啟動（`status`），且 `DATABASE_URL` 的密碼與 `infra/.env` 一致                                                   |
+| `Use a loopback address`                                | `-addr` 只能使用 `127.0.0.1`                                                                                                 |
+| 登入頁顯示「帳號或密碼錯誤」                            | 確認帳號為小寫；連續失敗 5 次會鎖定 1 分鐘                                                                                   |
+| 忘記唯一管理員的密碼                                    | 以 `-create-admin` 建立另一個管理員帳號，登入後在「系統管理」重設原帳號密碼                                                  |
+| 更改 `infra/.env` 的密碼後無法連線                      | 帳號只在資料卷第一次初始化時建立。請以 `infra/scripts/db.sh psql super` 執行 `ALTER ROLE` 同步，或在不需要資料時執行 `reset` |
+| 畫面出現「登入已逾時」                                  | 閒置超過 12 小時或登入滿 7 天。重新登入後，未儲存的修改仍保留                                                                |

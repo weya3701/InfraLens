@@ -4,6 +4,8 @@
 
 用表單描述一位客戶的一台機台。InfraLens 會從同一份 YAML 產生各團隊需要的架構圖、部署清單和前置順序。位置由程式計算，沒有手動拉線或調整節點座標的步驟。
 
+> 安裝與啟動步驟見 [docs/installation.md](docs/installation.md)；資料庫模式的管理員操作見 [docs/admin-guide.md](docs/admin-guide.md)。
+
 ## 執行
 
 解壓後，在對應平台目錄執行 `./infralens`。Windows 請執行 `infralens.exe`。Apple Silicon 對應 darwin-arm64，Intel Mac 對應 darwin-amd64。發行測試包沒有開發者簽章或公證，若環境要求簽章，可依下方步驟自行建置。
