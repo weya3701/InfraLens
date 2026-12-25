@@ -1,0 +1,44 @@
+# InfraLens 開發用 PostgreSQL。
+# 請透過 infra/scripts/db.sh 操作，它會先準備 infra/.env 再呼叫 docker compose。
+name: infralens
+
+services:
+  db:
+    image: ${POSTGRES_IMAGE:-postgres:18.7}
+    container_name: infralens-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?請在 infra/.env 設定 POSTGRES_SUPERUSER_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-infralens}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8 --data-checksums"
+      TZ: UTC
+      # 給 initdb/01-roles.sh 建立角色使用
+      INFRALENS_OWNER_PASSWORD: ${INFRALENS_OWNER_PASSWORD:?請在 infra/.env 設定 INFRALENS_OWNER_PASSWORD}
+      INFRALENS_APP_PASSWORD: ${INFRALENS_APP_PASSWORD:?請在 infra/.env 設定 INFRALENS_APP_PASSWORD}
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+    ports:
+      # 只綁定本機，避免開發資料庫暴露到區網
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # PostgreSQL 18 起官方映像檔的資料目錄位於 /var/lib/postgresql/18/docker，
+      # 掛載點改為上層的 /var/lib/postgresql。
+      - pgdata:/var/lib/postgresql
+      - ./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+      - ./postgres/migrations:/infralens/migrations:ro
+      - ./postgres/tests:/infralens/tests:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    shm_size: 256mb
+
+volumes:
+  pgdata:
+    name: infralens-pgdata

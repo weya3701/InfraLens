@@ -19,3 +19,26 @@ e2e: build
 
 run: build
 	./bin/infralens
+
+.PHONY: db-up db-down db-status db-migrate db-test db-psql db-backup
+
+db-up:
+	infra/scripts/db.sh up
+
+db-down:
+	infra/scripts/db.sh down
+
+db-status:
+	infra/scripts/db.sh status
+
+db-migrate:
+	infra/scripts/db.sh migrate
+
+db-test:
+	infra/scripts/db.sh test
+
+db-psql:
+	infra/scripts/db.sh psql
+
+db-backup:
+	infra/scripts/db.sh backup
