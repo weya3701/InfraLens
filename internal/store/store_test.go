@@ -243,3 +243,32 @@ func TestConcurrentSave(t *testing.T) {
 		t.Fatalf("成功 %d 次、衝突 %d 次", ok, conflicts)
 	}
 }
+
+// 以文件登錄機台：機台與第一份草稿同時建立；文件無效時兩者都不建立。
+func TestRegisterMachineWithDocument(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	admin, _ := testActor(s, "Reg", true)
+	customer := unique("登錄-")
+	m, d, err := s.RegisterMachine(ctx, admin, customer, "M01", "首次建置", sampleJSON(t))
+	if err != nil || d == nil || d.Title != "首次建置" || d.SaveNo != 1 || m.OpenDrafts != 1 {
+		t.Fatalf("登錄：%+v %+v %v", m, d, err)
+	}
+	if !strings.Contains(string(d.Document), customer) {
+		t.Fatal("文件應寫入資料表的客戶名稱")
+	}
+	var invalid *ValidationError
+	if _, _, err := s.RegisterMachine(ctx, admin, customer, "M02", "壞", []byte(`{"schemaVersion":"4.3"}`)); !errors.As(err, &invalid) {
+		t.Fatalf("無效文件：%v", err)
+	}
+	list, _ := s.ListMachines(ctx, admin)
+	for _, x := range list {
+		if x.Customer == customer && x.Code == "M02" {
+			t.Fatal("文件無效時不應留下機台")
+		}
+	}
+	editor, _ := testActor(s, "RegEditor", false)
+	if _, _, err := s.RegisterMachine(ctx, editor, unique("x-"), "M01", "t", sampleJSON(t)); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("非管理員登錄：%v", err)
+	}
+}

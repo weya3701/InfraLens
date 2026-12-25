@@ -14,19 +14,19 @@ test.beforeEach(async ({ page: p }) => {
   await login(p);
 });
 
+const list = (p: Page) => p.locator("dialog[open]", { hasText: "機台清單" });
+
+// 以畫面上的範例文件登錄新機台（登入後首頁會自動開啟機台清單）
 async function createDraft(p: Page, customer: string) {
   await p.goto("/");
   await expect(p.locator(".paper")).toContainText("Inference 2.3.1");
-  await button(p, "資料庫").click();
-  const dialog = p.locator("dialog[open]");
+  const dialog = list(p);
+  await expect(dialog).toBeVisible();
+  await dialog.getByText("以目前文件登錄新機台").click();
   await dialog.getByLabel("客戶").fill(customer);
   await dialog.getByLabel("機台代號").fill("M01");
-  await button(p, "登錄機台").click();
-  await expect(
-    dialog.locator(".machine-row[aria-expanded=true]"),
-  ).toContainText(customer + " / M01");
-  await dialog.getByLabel("草稿名稱").fill("首次建置");
-  await button(p, "以目前文件建立").click();
+  await expect(dialog.locator("[name=first-title]")).toHaveValue("首次建置");
+  await button(p, "以目前文件登錄").click();
   await expect(p.locator(".draft-badge")).toHaveText("首次建置 · 第 1 次儲存");
   await expect(p.locator("header .machine")).toContainText(customer);
   expect(new URL(p.url()).hash).toMatch(/^#draft=[0-9a-f-]{36}$/);
@@ -58,7 +58,7 @@ test("register machine, save draft and reopen it after reload", async ({
   await expect(p.locator(".paper")).toContainText("2.4.0");
 
   // 資料庫清單列出機台與草稿
-  await button(p, "資料庫").click();
+  await button(p, "機台清單").click();
   const dialog = p.locator("dialog[open]");
   await dialog.getByRole("button", { name: new RegExp(customer) }).click();
   await expect(dialog.locator(".draft-row")).toContainText("第 2 次儲存");
@@ -108,10 +108,11 @@ test("conflicting save offers overwrite or loading the newer save", async ({
 test("registering a duplicate machine is rejected", async ({ page: p }) => {
   await createDraft(p, "E2E-dup-" + Date.now());
   // 同客戶同代號再登錄一次會被拒絕
-  await button(p, "資料庫").click();
+  await button(p, "機台清單").click();
   const dialog = p.locator("dialog[open]");
+  await dialog.getByText("以目前文件登錄新機台").click();
   await dialog.getByLabel("機台代號").fill("M01");
-  await button(p, "登錄機台").click();
+  await button(p, "以目前文件登錄").click();
   await expect(dialog.getByRole("alert")).toContainText("資料已存在");
 });
 
@@ -216,7 +217,7 @@ test("order freeze, install and activate one of two devices", async ({
   const customer = (await p.locator("header .machine").innerText())
     .split("/")[0]
     .trim();
-  await button(p, "資料庫").click();
+  await button(p, "機台清單").click();
   dialog = p.locator("dialog[open]");
   await dialog
     .locator(".machine-row", { hasText: customer + " / M01" })
@@ -298,9 +299,11 @@ test("admin grants a viewer who can only read the customer's drafts", async ({
   await expect(button(v, "儲存草稿")).toHaveCount(0);
   await expect(button(v, "下單")).toHaveCount(0);
   await expect(button(v, "上線")).toHaveCount(0);
-  await button(v, "資料庫").click();
+  await button(v, "機台清單").click();
   const list = v.locator("dialog[open]");
-  await expect(list.getByRole("button", { name: "登錄機台" })).toHaveCount(0);
+  await expect(
+    list.getByRole("button", { name: "以目前文件登錄" }),
+  ).toHaveCount(0);
   await expect(list.locator(".machine-row")).toHaveCount(1);
   await expect(list.locator(".machine-row")).toContainText("檢視者");
   await list.getByLabel("關閉").click();
@@ -316,4 +319,63 @@ test("admin grants a viewer who can only read the customer's drafts", async ({
     v.getByRole("button", { name: "登入", exact: true }),
   ).toBeVisible();
   await context.close();
+});
+
+test("new machine in database mode is stored and listed for opening", async ({
+  page: p,
+}) => {
+  const customer = "E2E-new-" + Date.now();
+  await button(p, "新增機台").click();
+  let editor = p.locator("dialog[open]");
+  await editor.locator("[name=customer]").fill(customer);
+  await editor.locator("[name=id]").fill("N01");
+  await editor.locator("[name=ownerTeam]").fill("ops");
+  await button(p, "套用變更").click();
+  await expect(p.locator(".draft-badge")).toHaveText("首次建置 · 第 1 次儲存");
+  await expect(p.locator("header .machine")).toContainText(customer + " / N01");
+
+  // 同客戶同代號再新增一次：編輯視窗保留並提示
+  await button(p, "新增機台").click();
+  editor = p.locator("dialog[open]");
+  await editor.locator("[name=customer]").fill(customer);
+  await editor.locator("[name=id]").fill("N01");
+  await editor.locator("[name=ownerTeam]").fill("ops");
+  await button(p, "套用變更").click();
+  await expect(editor.getByRole("alert")).toContainText("已有機台代號 N01");
+  await editor.getByLabel("關閉").click();
+
+  // 從首頁的機台清單直接開啟
+  await p.goto("/");
+  const dialog = list(p);
+  await expect(dialog).toBeVisible();
+  const row = dialog.locator("li", { hasText: customer + " / N01" });
+  await expect(row).toContainText("1 份草稿");
+  await row.getByRole("button", { name: "開啟草稿" }).click();
+  await expect(p.locator(".draft-badge")).toHaveText("首次建置 · 第 1 次儲存");
+  await expect(p.locator("header .machine")).toContainText(customer + " / N01");
+});
+
+test("machine without open drafts opens a new draft from the live version", async ({
+  page: p,
+}) => {
+  await createDraft(p, "E2E-live-" + Date.now());
+  const customer = (await p.locator("header .machine").innerText())
+    .split("/")[0]
+    .trim();
+  // 現況範例全部已上線：不選設備直接上線，草稿關閉後只剩線上版
+  await button(p, "上線").click();
+  const activate = p.locator("dialog[open]");
+  await activate.getByLabel("核對人").fill("現場");
+  await activate.getByLabel("核對依據").fill("CHG");
+  await expect(button(p, "確認上線")).toBeEnabled();
+  await button(p, "確認上線").click();
+  await p.locator("dialog[open]").getByLabel("關閉").click();
+
+  await button(p, "機台清單").click();
+  const row = list(p).locator("li", { hasText: customer + " / M01" });
+  await expect(row).toContainText("線上第 1 版");
+  await expect(row).toContainText("0 份草稿");
+  await row.getByRole("button", { name: "編輯" }).click();
+  await expect(p.locator(".draft-badge")).toContainText("編輯 ");
+  await expect(p.locator(".draft-badge")).toContainText("第 1 次儲存");
 });

@@ -13,4 +13,8 @@ export async function login(p: Page, user = admin) {
   await p.getByLabel("密碼").fill(user.password);
   await p.getByRole("button", { name: "登入", exact: true }).click();
   await expect(p.locator(".paper")).toBeVisible();
+  // 資料庫模式登入後會先開啟機台清單；一般測試先關閉它
+  const list = p.locator("dialog[open]", { hasText: "機台清單" });
+  await expect(list).toBeVisible();
+  await list.getByLabel("關閉").click();
 }

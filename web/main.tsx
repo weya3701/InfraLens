@@ -341,7 +341,8 @@ function App({
   const [left, showLeft] = useState(true),
     [right, showRight] = useState(true);
   const [remote, bind] = useState<Remote | undefined>(initialRemote),
-    [browsing, browse] = useState(false),
+    // In database mode the machine list opens first unless a draft is open.
+    [browsing, browse] = useState(database && !initialRemote),
     [conflict, setConflict] = useState<Draft>();
   const [step, setStep] = useState<"order" | "activate">(),
     [activated, setActivated] = useState<{
@@ -495,9 +496,41 @@ function App({
     if (pending.length && !fresh && copy.machine.state === "asBuilt")
       throw Error("請先逐筆核對舊檔的部署前置");
     const next = await request("/analyze", JSON.stringify(copy));
+    if (fresh && database && me?.admin) {
+      // Database mode: register the machine with this document as its first
+      // draft. Errors keep the editor open so the code can be changed.
+      let res;
+      try {
+        res = await db.createMachine(
+          next.doc.machine.customer,
+          next.doc.machine.id,
+          next.doc,
+          "首次建置",
+        );
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 409)
+          throw Error(
+            "客戶「" +
+              next.doc.machine.customer +
+              "」已有機台代號 " +
+              next.doc.machine.id +
+              "，請改用其他代號，或從機台清單開啟既有機台",
+          );
+        throw e;
+      }
+      openEditor(undefined);
+      if (res.draft) await openDraft(res.draft, "已登錄機台並建立草稿");
+      return;
+    }
     openEditor(undefined);
     if (fresh) {
-      reset(next, true, "新建規劃稿");
+      reset(
+        next,
+        true,
+        database
+          ? "新建規劃稿（僅存在此分頁；登錄機台至資料庫需系統管理員）"
+          : "新建規劃稿",
+      );
       return;
     }
     setData({ ...next, legacy: data.legacy });
@@ -693,7 +726,7 @@ function App({
         {database && (
           <button disabled={loading} onClick={() => browse(true)}>
             <Database />
-            資料庫
+            機台清單
           </button>
         )}
         {!closed && (

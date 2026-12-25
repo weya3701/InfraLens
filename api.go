@@ -334,21 +334,39 @@ func (a *dbAPI) handler() http.Handler {
 		writeJSON(w, 200, map[string]any{"machines": list})
 	}))
 	mux.HandleFunc("POST /api/machines", a.auth(func(w http.ResponseWriter, r *http.Request, actor store.Actor) {
-		var req struct{ Customer, Code string }
+		var req struct {
+			Customer, Code, Title string
+			Doc                   json.RawMessage
+		}
 		if !readJSON(w, r, &req) {
 			return
 		}
-		req.Customer = strings.TrimSpace(req.Customer)
+		req.Customer, req.Title = strings.TrimSpace(req.Customer), strings.TrimSpace(req.Title)
 		if req.Customer == "" || len(req.Customer) > 200 || !codePattern.MatchString(req.Code) {
 			apiError(w, 400, "客戶名稱必填；機台代號須為英數代號，可用 . - _")
 			return
 		}
-		m, err := a.store.CreateMachine(r.Context(), actor, req.Customer, req.Code)
+		var doc []byte
+		if len(req.Doc) > 0 && string(req.Doc) != "null" {
+			doc = req.Doc
+			if req.Title == "" {
+				req.Title = "首次建置"
+			}
+			if len(req.Title) > 200 {
+				apiError(w, 400, "草稿名稱過長")
+				return
+			}
+		}
+		// With doc, the machine and its first draft are created together.
+		m, d, err := a.store.RegisterMachine(r.Context(), actor, req.Customer, req.Code, req.Title, doc)
 		if err != nil {
 			storeError(w, err)
 			return
 		}
-		writeJSON(w, 201, m)
+		writeJSON(w, 201, struct {
+			store.Machine
+			Draft *store.Draft `json:"draft,omitempty"`
+		}{m, d})
 	}))
 	mux.HandleFunc("GET /api/machines/{id}", a.authID(func(w http.ResponseWriter, r *http.Request, actor store.Actor, id string) {
 		detail, err := a.store.GetMachine(r.Context(), actor, id)

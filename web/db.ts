@@ -236,8 +236,14 @@ export const db = {
       ...v,
       dryRun,
     }),
-  createMachine: (customer: string, code: string) =>
-    call<Machine>("POST", "/api/machines", { customer, code }),
+  /** Registers a machine; with doc, its first draft is created with it. */
+  createMachine: (customer: string, code: string, doc?: Doc, title?: string) =>
+    call<Machine & { draft?: Draft }>("POST", "/api/machines", {
+      customer,
+      code,
+      doc,
+      title,
+    }),
   createDraft: (machineId: string, title: string, doc?: Doc) =>
     call<Draft>("POST", "/api/machines/" + machineId + "/drafts", {
       title,

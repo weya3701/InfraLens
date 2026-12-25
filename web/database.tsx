@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, FilePlus2, FolderOpen, Plus } from "lucide-react";
+import {
+  ChevronDown,
+  Eye,
+  FilePlus2,
+  FolderOpen,
+  Pencil,
+  Plus,
+} from "lucide-react";
 import type { Doc } from "./core";
 import { Modal } from "./editor";
 import {
@@ -16,7 +23,7 @@ import {
 
 const today = () => new Date().toISOString().slice(0, 10);
 
-/** Lists machines and drafts stored in PostgreSQL. */
+/** Lists the machines the user can access, with their drafts and versions. */
 export function DatabaseDialog({
   user,
   current,
@@ -39,6 +46,7 @@ export function DatabaseDialog({
   const [customer, setCustomer] = useState(current.machine.customer || "");
   const [code, setCode] = useState(current.machine.id || "");
   const [title, setTitle] = useState("草稿 " + today());
+  const [firstTitle, setFirstTitle] = useState("首次建置");
   const [error, fail] = useState("");
   const [busy, wait] = useState(false);
 
@@ -67,48 +75,32 @@ export function DatabaseDialog({
     refresh();
   }, []);
 
+  // Opens the machine for work: the most recently saved open draft, else a
+  // new draft from the live version (editors) or the live version (viewers).
+  async function openMachine(m: Machine) {
+    const detail = await db.machine(m.id);
+    const latest = [...detail.drafts].sort((a, b) =>
+      b.savedAt.localeCompare(a.savedAt),
+    )[0];
+    if (latest) return open(await db.draft(latest.id));
+    if (m.liveRevisionId && can(m.role, "editor"))
+      return open(await db.createDraft(m.id, "編輯 " + today()));
+    const live = detail.revisions.find((r) => r.id === m.liveRevisionId);
+    if (live) return view(live);
+    // Registered without content: show the options to create a draft.
+    setDrafts(detail.drafts);
+    setRevisions(detail.revisions);
+    expand(m.id);
+  }
+  async function viewLive(m: Machine) {
+    const detail = await db.machine(m.id);
+    const live = detail.revisions.find((r) => r.id === m.liveRevisionId);
+    if (live) view(live);
+  }
+
   return (
-    <Modal title="資料庫：機台與草稿" close={close}>
+    <Modal title="機台清單" close={close}>
       <div className="scroll database">
-        {user?.admin && (
-          <form
-            className="new-machine"
-            onSubmit={(e) => {
-              e.preventDefault();
-              run(async () => {
-                const m = await db.createMachine(customer.trim(), code.trim());
-                setMachines(await db.machines());
-                setDrafts([]);
-                setRevisions([]);
-                expand(m.id);
-              });
-            }}
-          >
-            <label>
-              客戶
-              <input
-                value={customer}
-                onChange={(e) => setCustomer(e.target.value)}
-                required
-                maxLength={200}
-              />
-            </label>
-            <label>
-              機台代號
-              <input
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                required
-                pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]{0,99}"
-                title="英數代號，可用 . - _"
-              />
-            </label>
-            <button className="outline" disabled={busy}>
-              <Plus />
-              登錄機台
-            </button>
-          </form>
-        )}
         {error && (
           <p role="alert" className="db-error">
             {error}
@@ -119,36 +111,76 @@ export function DatabaseDialog({
         ) : !machines.length ? (
           <p>
             {user?.admin
-              ? "資料庫尚無機台，請先登錄。"
+              ? "資料庫尚無機台。請按頂端「新增機台」，或以目前文件登錄。"
               : "目前沒有可存取的機台，請聯絡系統管理員授權。"}
           </p>
         ) : (
           <ul className="machines">
             {machines.map((m) => (
               <li key={m.id}>
-                <button
-                  className="machine-row"
-                  aria-expanded={expanded === m.id}
-                  onClick={() => show(m.id)}
-                >
-                  <ChevronDown
-                    style={{
-                      transform: expanded === m.id ? "" : "rotate(-90deg)",
-                    }}
-                  />
-                  <b>
-                    {m.customer} / {m.code}
-                  </b>
-                  <small>
-                    {m.liveRevisionNo
-                      ? "線上第 " + m.liveRevisionNo + " 版"
-                      : "尚無線上版"}
-                    {" · "}
-                    {m.openDrafts} 份草稿
-                    {" · "}
-                    {roleTerms[m.role]}
-                  </small>
-                </button>
+                <div className="machine-line">
+                  <button
+                    className="machine-row"
+                    aria-expanded={expanded === m.id}
+                    onClick={() => show(m.id)}
+                  >
+                    <ChevronDown
+                      style={{
+                        transform: expanded === m.id ? "" : "rotate(-90deg)",
+                      }}
+                    />
+                    <b>
+                      {m.customer} / {m.code}
+                    </b>
+                    <small>
+                      {m.liveRevisionNo
+                        ? "線上第 " + m.liveRevisionNo + " 版"
+                        : "尚無線上版"}
+                      {" · "}
+                      {m.openDrafts} 份草稿
+                      {" · "}
+                      {roleTerms[m.role]}
+                    </small>
+                  </button>
+                  <div className="machine-actions">
+                    {m.openDrafts > 0 || m.liveRevisionId ? (
+                      <button
+                        className="outline"
+                        disabled={busy}
+                        onClick={() => run(() => openMachine(m))}
+                      >
+                        {m.openDrafts > 0 ? (
+                          <>
+                            <FolderOpen />
+                            開啟草稿
+                          </>
+                        ) : can(m.role, "editor") ? (
+                          <>
+                            <Pencil />
+                            編輯
+                          </>
+                        ) : (
+                          <>
+                            <Eye />
+                            檢視
+                          </>
+                        )}
+                      </button>
+                    ) : (
+                      <small>尚無內容</small>
+                    )}
+                    {m.openDrafts > 0 && m.liveRevisionId && (
+                      <button
+                        disabled={busy}
+                        title="檢視目前線上版"
+                        onClick={() => run(() => viewLive(m))}
+                      >
+                        <Eye />
+                        線上版
+                      </button>
+                    )}
+                  </div>
+                </div>
                 {expanded === m.id && (
                   <div className="drafts">
                     {drafts.map((d) => (
@@ -253,6 +285,63 @@ export function DatabaseDialog({
               </li>
             ))}
           </ul>
+        )}
+        {user?.admin && (
+          <details className="register">
+            <summary>以目前文件登錄新機台</summary>
+            <form
+              className="new-machine"
+              onSubmit={(e) => {
+                e.preventDefault();
+                run(async () => {
+                  const m = await db.createMachine(
+                    customer.trim(),
+                    code.trim(),
+                    current,
+                    firstTitle.trim(),
+                  );
+                  if (m.draft) open(m.draft);
+                });
+              }}
+            >
+              <label>
+                客戶
+                <input
+                  value={customer}
+                  onChange={(e) => setCustomer(e.target.value)}
+                  required
+                  maxLength={200}
+                />
+              </label>
+              <label>
+                機台代號
+                <input
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                  required
+                  pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]{0,99}"
+                  title="英數代號，可用 . - _"
+                />
+              </label>
+              <label>
+                草稿名稱
+                <input
+                  name="first-title"
+                  value={firstTitle}
+                  onChange={(e) => setFirstTitle(e.target.value)}
+                  required
+                  maxLength={200}
+                />
+              </label>
+              <button className="outline" disabled={busy}>
+                <Plus />
+                以目前文件登錄
+              </button>
+              <small className="hint grow-row">
+                以畫面上的文件登錄為新機台，並建立第一份草稿。也可以按頂端「新增機台」從空白開始。
+              </small>
+            </form>
+          </details>
         )}
       </div>
     </Modal>

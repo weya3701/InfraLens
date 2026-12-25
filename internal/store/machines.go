@@ -115,15 +115,36 @@ func (s *Store) GetMachine(ctx context.Context, actor Actor, id string) (Machine
 	return MachineDetail{Machine: m, Drafts: drafts, Revisions: revisions}, nil
 }
 
-// CreateMachine registers a machine, creating its customer when needed.
-// Only admins manage customers and machines.
+// CreateMachine registers a machine without content, creating its customer
+// when needed. Only admins manage customers and machines.
 func (s *Store) CreateMachine(ctx context.Context, actor Actor, customer, code string) (Machine, error) {
+	m, _, err := s.RegisterMachine(ctx, actor, customer, code, "", nil)
+	return m, err
+}
+
+// RegisterMachine registers a machine and, when doc is given, its first draft
+// in the same transaction, so a machine never exists without the content it
+// was registered with. Only admins manage customers and machines.
+func (s *Store) RegisterMachine(ctx context.Context, actor Actor, customer, code, title string, doc []byte) (Machine, *Draft, error) {
+	m, draftID, err := s.registerMachine(ctx, actor, customer, code, title, doc)
+	if err != nil || draftID == "" {
+		return m, nil, err
+	}
+	d, err := s.GetDraft(ctx, actor, draftID)
+	if err != nil {
+		return Machine{}, nil, err
+	}
+	m.OpenDrafts = 1
+	return m, &d, nil
+}
+
+func (s *Store) registerMachine(ctx context.Context, actor Actor, customer, code, title string, doc []byte) (Machine, string, error) {
 	if err := requireAdmin(&actor); err != nil {
-		return Machine{}, err
+		return Machine{}, "", err
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return Machine{}, err
+		return Machine{}, "", err
 	}
 	defer tx.Rollback(ctx)
 	var customerID, machineID string
@@ -133,21 +154,27 @@ INSERT INTO customers (name) VALUES ($1)
 ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
 RETURNING id`, customer).Scan(&customerID)
 	if err != nil {
-		return Machine{}, err
+		return Machine{}, "", err
 	}
 	err = tx.QueryRow(ctx, `INSERT INTO machines (customer_id, code) VALUES ($1, $2) RETURNING id`, customerID, code).Scan(&machineID)
 	if isUniqueViolation(err) {
-		return Machine{}, ErrExists
+		return Machine{}, "", ErrExists
 	} else if err != nil {
-		return Machine{}, err
+		return Machine{}, "", err
 	}
 	if err := audit(ctx, tx, actor.ID, machineID, "machine.create", map[string]any{"customer": customer, "code": code}); err != nil {
-		return Machine{}, err
+		return Machine{}, "", err
+	}
+	draftID := ""
+	if doc != nil {
+		if draftID, err = insertDraft(ctx, tx, actor.ID, machineID, customer, code, nil, title, doc); err != nil {
+			return Machine{}, "", err
+		}
 	}
 	m, err := scanMachine(tx.QueryRow(ctx, machineColumns+` WHERE m.id = $1`, machineID))
 	if err != nil {
-		return Machine{}, err
+		return Machine{}, "", err
 	}
 	m.Role = RoleAdmin
-	return m, tx.Commit(ctx)
+	return m, draftID, tx.Commit(ctx)
 }

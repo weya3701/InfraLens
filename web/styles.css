@@ -847,3 +847,43 @@ table.changes td {
   font-size: 12px;
   margin-left: 2px;
 }
+.machine-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.machine-line .machine-row {
+  flex: 1;
+  min-width: 0;
+}
+.machine-actions {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+.machine-actions small {
+  color: var(--faint);
+}
+.database .grow-row {
+  flex-basis: 100%;
+}
+.machine-row b {
+  flex: none;
+}
+.machine-row small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.register {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.register summary {
+  cursor: pointer;
+  color: var(--blue);
+  font-weight: 600;
+  margin-bottom: 8px;
+}

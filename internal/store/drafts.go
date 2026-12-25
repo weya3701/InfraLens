@@ -106,36 +106,42 @@ WHERE m.id = $1 AND m.archived_at IS NULL`, machineID).Scan(&customer, &code, &l
 		}
 		doc = liveDoc
 	}
-	// Imports may carry any status (e.g. an as-built file); later saves are
-	// checked against the previous save.
-	parsed, err := decode(doc)
+	draftID, err := insertDraft(ctx, tx, userID, machineID, customer, code, live, title, doc)
 	if err != nil {
-		return Draft{}, err
-	}
-	body, version, err := prepare(customer, code, parsed)
-	if err != nil {
-		return Draft{}, err
-	}
-	var draftID string
-	err = tx.QueryRow(ctx, `
-INSERT INTO drafts (machine_id, title, base_revision_id, created_by)
-VALUES ($1, $2, $3, $4) RETURNING id`, machineID, title, live, userID).Scan(&draftID)
-	if err != nil {
-		return Draft{}, err
-	}
-	_, err = tx.Exec(ctx, `
-INSERT INTO draft_saves (draft_id, save_no, schema_version, document, saved_by)
-VALUES ($1, 1, $2, $3::jsonb, $4)`, draftID, version, string(body), userID)
-	if err != nil {
-		return Draft{}, err
-	}
-	if err := audit(ctx, tx, userID, machineID, "draft.create", map[string]any{"draftId": draftID, "title": title}); err != nil {
 		return Draft{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Draft{}, err
 	}
 	return s.GetDraft(ctx, actor, draftID)
+}
+
+// insertDraft writes a draft and its first save inside tx. Imports may carry
+// any status (e.g. an as-built file); later saves are checked against the
+// previous save.
+func insertDraft(ctx context.Context, tx pgx.Tx, userID, machineID, customer, code string, live *string, title string, doc []byte) (string, error) {
+	parsed, err := decode(doc)
+	if err != nil {
+		return "", err
+	}
+	body, version, err := prepare(customer, code, parsed)
+	if err != nil {
+		return "", err
+	}
+	var draftID string
+	err = tx.QueryRow(ctx, `
+INSERT INTO drafts (machine_id, title, base_revision_id, created_by)
+VALUES ($1, $2, $3, $4) RETURNING id`, machineID, title, live, userID).Scan(&draftID)
+	if err != nil {
+		return "", err
+	}
+	_, err = tx.Exec(ctx, `
+INSERT INTO draft_saves (draft_id, save_no, schema_version, document, saved_by)
+VALUES ($1, 1, $2, $3::jsonb, $4)`, draftID, version, string(body), userID)
+	if err != nil {
+		return "", err
+	}
+	return draftID, audit(ctx, tx, userID, machineID, "draft.create", map[string]any{"draftId": draftID, "title": title})
 }
 
 // SaveDraft stores a new save when expectedSaveNo is still the latest one.
