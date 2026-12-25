@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-//go:embed dist/app.js dist/app.css web/index.html examples/ACME-M01.yaml
+//go:embed dist/app.js dist/app.css web/index.html examples/ACME-M01.yaml examples/template-full.yaml
 var files embed.FS
 
 // migrations is embedded so the service can tell which schema it was built for.
@@ -45,7 +45,7 @@ const version = "0.1.0"
 
 func handler(host string, api *dbAPI) http.Handler {
 	apiHandler := api.handler()
-	assets := map[string]string{"/": "web/index.html", "/app.js": "dist/app.js", "/app.css": "dist/app.css", "/sample": "examples/ACME-M01.yaml"}
+	assets := map[string]string{"/": "web/index.html", "/app.js": "dist/app.js", "/app.css": "dist/app.css", "/sample": "examples/ACME-M01.yaml", "/template": "examples/template-full.yaml"}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; base-uri 'none'")
@@ -64,7 +64,7 @@ func handler(host string, api *dbAPI) http.Handler {
 		}
 		if f := assets[r.URL.Path]; f != "" && r.Method == "GET" {
 			content, _ := files.ReadFile(f)
-			w.Header().Set("Content-Type", map[string]string{"/": "text/html; charset=utf-8", "/app.js": "text/javascript; charset=utf-8", "/app.css": "text/css; charset=utf-8", "/sample": "text/plain; charset=utf-8"}[r.URL.Path])
+			w.Header().Set("Content-Type", map[string]string{"/": "text/html; charset=utf-8", "/app.js": "text/javascript; charset=utf-8", "/app.css": "text/css; charset=utf-8", "/sample": "text/plain; charset=utf-8", "/template": "text/plain; charset=utf-8"}[r.URL.Path])
 			w.Write(content)
 			return
 		}
