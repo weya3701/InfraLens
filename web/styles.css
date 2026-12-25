@@ -137,6 +137,7 @@ dt,
   justify-content: start;
 }
 .state {
+  white-space: nowrap;
   background: #fff2d9;
   color: #97600c;
   border-radius: 6px;
@@ -596,9 +597,7 @@ pre {
   height: 14px;
   flex: none;
 }
-.database {
-  min-width: min(640px, 80vw);
-}
+
 .database form {
   display: flex;
   gap: 8px;
@@ -651,4 +650,97 @@ pre {
 .db-error {
   color: #b42318;
   white-space: pre-wrap;
+}
+
+/* 下單凍版與上線 */
+.progress {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fff4e5;
+  color: #9a5b00;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.lifecycle {
+  display: grid;
+  gap: 10px;
+}
+.lifecycle p {
+  margin: 0;
+}
+.lifecycle .lifecycle-items {
+  grid-template-columns: 1fr;
+  margin: 0;
+}
+.lifecycle-items label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.lifecycle-items label small {
+  margin-left: auto;
+  color: var(--faint);
+}
+.lifecycle-items label.muted {
+  color: var(--faint);
+}
+.verification {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+.check-ok {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #067647;
+}
+.check-ok svg,
+.check-list svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.check-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.check-list li {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+}
+.check-list li.blocking {
+  color: #b42318;
+}
+.check-list li.warning {
+  color: #9a5b00;
+}
+table.changes {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+table.changes th,
+table.changes td {
+  border-bottom: 1px solid var(--line);
+  padding: 4px 6px;
+  text-align: left;
+}
+.revisions {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+.lifecycle-actions {
+  display: flex;
+  gap: 4px;
+  padding-right: 8px;
+  margin-right: 8px;
+  border-right: 1px solid var(--line);
 }

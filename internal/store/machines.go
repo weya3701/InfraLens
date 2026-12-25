@@ -60,25 +60,39 @@ func (s *Store) ListMachines(ctx context.Context) ([]Machine, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) GetMachine(ctx context.Context, id string) (Machine, []DraftInfo, error) {
+// MachineDetail is a machine with its open drafts and revision history.
+type MachineDetail struct {
+	Machine   Machine     `json:"machine"`
+	Drafts    []DraftInfo `json:"drafts"`
+	Revisions []Revision  `json:"revisions"`
+}
+
+func (s *Store) GetMachine(ctx context.Context, id string) (MachineDetail, error) {
 	m, err := scanMachine(s.pool.QueryRow(ctx, machineColumns+` WHERE m.id = $1`, id))
 	if err != nil {
-		return Machine{}, nil, notFound(err)
+		return MachineDetail{}, notFound(err)
 	}
 	rows, err := s.pool.Query(ctx, draftInfoColumns+` WHERE d.machine_id = $1 AND d.closed_at IS NULL ORDER BY d.created_at`, id)
 	if err != nil {
-		return Machine{}, nil, err
+		return MachineDetail{}, err
 	}
 	defer rows.Close()
 	drafts := []DraftInfo{}
 	for rows.Next() {
 		var d DraftInfo
 		if err := scanDraftInfo(rows, &d); err != nil {
-			return Machine{}, nil, err
+			return MachineDetail{}, err
 		}
 		drafts = append(drafts, d)
 	}
-	return m, drafts, rows.Err()
+	if err := rows.Err(); err != nil {
+		return MachineDetail{}, err
+	}
+	revisions, err := listRevisions(ctx, s.pool, id)
+	if err != nil {
+		return MachineDetail{}, err
+	}
+	return MachineDetail{Machine: m, Drafts: drafts, Revisions: revisions}, nil
 }
 
 // CreateMachine registers a machine, creating its customer when needed.

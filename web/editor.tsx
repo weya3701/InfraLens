@@ -10,6 +10,8 @@ import {
   names,
   terms,
   schema,
+  statusTerms,
+  allowedStatuses,
 } from "./core";
 
 export function Modal({
@@ -202,7 +204,9 @@ function fields(
                 : true,
           )
           .map((a: Row) => a.id)
-      : t.split("|");
+      : k === "status"
+        ? allowedStatuses(index(doc).rows[row.id]?.status)
+        : t.split("|");
     const required =
       !optional ||
       g === "health" ||
@@ -227,7 +231,11 @@ function fields(
             )}
             {values.map((id) => (
               <option key={id} value={id}>
-                {ref ? label(id) + " (" + id + ")" : terms[id] || id}
+                {ref
+                  ? label(id) + " (" + id + ")"
+                  : k === "status"
+                    ? statusTerms[id]
+                    : terms[id] || id}
               </option>
             ))}
           </select>
@@ -331,7 +339,7 @@ export function Editor({
 }
 export function empty(machine: Row) {
   return Object.fromEntries([
-    ["schemaVersion", "4.2"],
+    ["schemaVersion", schema.format],
     ["machine", machine],
     ...schema.groups.map((g) => [g, []]),
   ]) as Doc;

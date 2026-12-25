@@ -240,7 +240,7 @@ test("each device manages its own installations and labels", async ({
   const pending = p.waitForEvent("download");
   await p.getByText("儲存 YAML", { exact: false }).click();
   const saved = readFileSync(await (await pending).path());
-  expect(saved.toString()).toContain("4.2");
+  expect(saved.toString()).toContain("4.3");
   await button(p, "確認已保存").click();
   await p.locator("input[type=file]").setInputFiles({
     name: "devices.yaml",

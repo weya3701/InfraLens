@@ -22,6 +22,7 @@ import {
   type Result,
   type Row,
   terms,
+  statusTerms,
   views,
   index,
   sequence,
@@ -66,6 +67,8 @@ type Card = {
   lines: string[];
   color: string;
   icon: LucideIcon;
+  /** Reserved (not yet live) racks and devices are drawn dashed. */
+  reserved?: boolean;
 };
 const card = (
   id: string,
@@ -73,7 +76,10 @@ const card = (
   lines: string[],
   color = blue,
   icon: LucideIcon = Box,
-): Card => ({ id, title, lines: lines.filter(Boolean), color, icon });
+  reserved = false,
+): Card => ({ id, title, lines: lines.filter(Boolean), color, icon, reserved });
+const reservedLabel = (a: Row) =>
+  a.status && a.status !== "live" ? "預留  ·  " + statusTerms[a.status] : "";
 const join = (...a: any[]) => a.filter(Boolean).join("   ·   ");
 const icons: Record<string, LucideIcon> = {
   server: Server,
@@ -236,7 +242,7 @@ export function diagram(data: Result, v: string, opts: Options = {}) {
     const height = Math.max(
       ...all.map((a) => 52 + a.head.length * 24 + a.body.length * 22),
     );
-    all.forEach(({ id, head, body, color, icon: Icon, title }, i) => {
+    all.forEach(({ id, head, body, color, icon: Icon, title, reserved }, i) => {
       const left = x + i * (w + gap),
         sel = opts.selected === id && !!id,
         top = y;
@@ -268,9 +274,10 @@ export function diagram(data: Result, v: string, opts: Options = {}) {
             width={w}
             height={height}
             rx={13}
-            fill={sel ? "#f4f8ff" : "white"}
-            stroke={sel ? blue : "#cdd9e8"}
+            fill={sel ? "#f4f8ff" : reserved ? "#f8fafc" : "white"}
+            stroke={sel ? blue : reserved ? "#8fa3bb" : "#cdd9e8"}
             strokeWidth={sel ? 2.5 : 1.3}
+            strokeDasharray={reserved ? "7 5" : undefined}
           />
           <rect
             x={left + 16}
@@ -348,9 +355,11 @@ export function diagram(data: Result, v: string, opts: Options = {}) {
             (a.heightU > 1 ? "–" + (a.startU + a.heightU - 1) : "")
           : "獨立設備",
         full ? team(a) : "",
+        reservedLabel(a),
       ],
       colors[a.kind],
       icons[a.kind],
+      !!a.status && a.status !== "live",
     );
   const host = (port: string) => r[r[port].deviceId];
   const endpoint = (s: Row) =>
@@ -514,7 +523,13 @@ export function diagram(data: Result, v: string, opts: Options = {}) {
       if (!match(rack.id) && !a.some((h) => match(h.id))) continue;
       const left = rack.capacityU - a.reduce((sum, h) => sum + h.heightU, 0);
       heading(
-        rack.name + "   /   " + rack.capacityU + "U   ·   剩餘 " + left + "U",
+        rack.name +
+          "   /   " +
+          rack.capacityU +
+          "U   ·   剩餘 " +
+          left +
+          "U" +
+          (rack.status !== "live" ? "   ·   " + statusTerms[rack.status] : ""),
       );
       let end = rack.capacityU;
       function gap(to: number) {

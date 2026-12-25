@@ -109,3 +109,116 @@ test("registering a duplicate machine is rejected", async ({ page: p }) => {
   await button(p, "登錄機台").click();
   await expect(dialog.getByRole("alert")).toContainText("資料已存在");
 });
+
+// 從現況範例加入兩台規劃中的主機，建立草稿並開啟
+async function plannedDraft(p: Page) {
+  const sample = await (await p.request.get("/sample")).text();
+  const opened = await (
+    await p.request.post("/open", {
+      headers: { "X-InfraLens": "1" },
+      data: sample,
+    })
+  ).json();
+  const doc = opened.doc;
+  const m = doc.machine;
+  m.state = "planned";
+  delete m.verifiedBy;
+  delete m.verifiedAt;
+  delete m.evidence;
+  for (const [id, startU] of [
+    ["h2", 4],
+    ["h3", 5],
+  ] as const)
+    doc.devices.push({
+      id,
+      kind: "server",
+      name: id.toUpperCase(),
+      status: "planned",
+      rackId: "r1",
+      startU,
+      heightU: 1,
+    });
+  const headers = { "X-InfraLens": "1" };
+  const machine = await (
+    await p.request.post("/api/machines", {
+      headers,
+      data: { customer: "E2E-life-" + Date.now(), code: "M01" },
+    })
+  ).json();
+  const draft = await (
+    await p.request.post("/api/machines/" + machine.id + "/drafts", {
+      headers,
+      data: { title: "擴充", doc },
+    })
+  ).json();
+  await p.goto("/#draft=" + draft.id);
+  await expect(p.locator(".draft-badge")).toHaveText("擴充 · 第 1 次儲存");
+}
+
+test("order freeze, install and activate one of two devices", async ({
+  page: p,
+}) => {
+  await plannedDraft(p);
+  await expect(p.locator(".progress")).toHaveText("已上線 4／6");
+
+  // 下單凍版
+  await button(p, "下單").click();
+  let dialog = p.locator("dialog[open]");
+  await expect(dialog.getByLabel(/H2 \(h2\)/)).toBeChecked();
+  await expect(dialog.getByLabel(/H3 \(h3\)/)).toBeChecked();
+  await expect(dialog).toContainText("請填寫訂單編號");
+  await dialog.getByLabel("訂單編號").fill("PO-E2E");
+  await expect(dialog).toContainText("可以下單凍版");
+  await button(p, "凍結下單基準").click();
+  await expect(p.locator(".draft-badge")).toHaveText("擴充 · 第 2 次儲存");
+
+  // 只有 H2 到貨並安裝；資料庫模式下狀態選項受限
+  await button(p, "實體").click();
+  await p.locator('.paper [data-id="h2"]').click();
+  await expect(p.locator(".paper")).toContainText("預留");
+  await button(p, "編輯設備").click();
+  const options = await p.locator("[name=status] option").allTextContents();
+  expect(options).not.toContain("已上線");
+  await p.locator("[name=status]").selectOption({ label: "已安裝" });
+  await p.locator("[name=model]").fill("R660");
+  await p.locator("[name=serial]").fill("SN-H2");
+  await button(p, "套用變更").click();
+
+  // 上線（會先自動儲存草稿）
+  await button(p, "上線").click();
+  dialog = p.locator("dialog[open]");
+  await expect(dialog.getByLabel(/H2 \(h2\)/)).toBeChecked();
+  await expect(dialog.getByLabel(/H3 \(h3\)/)).toBeDisabled();
+  await expect(dialog.locator("table.changes")).toContainText("型號");
+  await expect(dialog.locator("table.changes")).toContainText("R660");
+  await dialog.getByLabel("核對人").fill("現場 A");
+  await dialog.getByLabel("核對依據").fill("CHG-E2E");
+  await expect(button(p, "確認上線")).toBeEnabled();
+  await button(p, "確認上線").click();
+  dialog = p.locator("dialog[open]");
+  await expect(dialog).toContainText("已建立線上第 2 版");
+  await expect(dialog).toContainText("已上線 5／6");
+  await expect(p.locator(".draft-badge")).toHaveCount(0);
+
+  await button(p, "建立下一批草稿").click();
+  await expect(p.locator(".draft-badge")).toHaveText(
+    "第 2 版後續 · 第 1 次儲存",
+  );
+  await expect(p.locator(".progress")).toHaveText("已上線 5／6");
+
+  // 版本紀錄
+  const customer = (await p.locator("header .machine").innerText())
+    .split("/")[0]
+    .trim();
+  await button(p, "資料庫").click();
+  dialog = p.locator("dialog[open]");
+  await dialog
+    .locator(".machine-row", { hasText: customer + " / M01" })
+    .click();
+  await expect(dialog.locator(".revisions")).toContainText(
+    "第 2 版 · 上線（目前線上）",
+  );
+  await expect(dialog.locator(".revisions")).toContainText(
+    "第 1 版 · 下單基準 PO-E2E",
+  );
+});

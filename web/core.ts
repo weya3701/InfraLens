@@ -114,7 +114,37 @@ export const names: Record<string, string> = {
   key: "功能名稱",
   limitation: "調整限制",
   reference: "工單 / 文件",
+  status: "狀態",
 };
+// Rack and device lifecycle. Kept apart from terms because "planned" is also
+// a machine state with a different label.
+export const statusTerms: Record<string, string> = {
+  planned: "規劃中",
+  ordered: "已下單",
+  delivered: "已到貨",
+  installed: "已安裝",
+  live: "已上線",
+};
+export const lifecycleGroups = ["racks", "devices"];
+/** In database mode, ordered and live come only from their operations. */
+export const lifecycle = { strict: false };
+export function allowedStatuses(original?: string) {
+  if (!lifecycle.strict) return Object.keys(statusTerms);
+  if (original === "live") return ["live"];
+  if (original && ["ordered", "delivered", "installed"].includes(original))
+    return ["planned", "ordered", "delivered", "installed"];
+  return ["planned"];
+}
+export function progress(d: Doc) {
+  let live = 0,
+    total = 0;
+  for (const g of lifecycleGroups)
+    for (const r of d[g]) {
+      total++;
+      if (r.status === "live") live++;
+    }
+  return { live, total };
+}
 export const terms: Record<string, string> = {
   planned: "規劃稿",
   asBuilt: "已核對現況",
@@ -135,7 +165,8 @@ export const schema: {
   groups: string[];
   fields: Record<string, string>;
   version: string;
-} = { groups: [], fields: {}, version: "" };
+  format: string;
+} = { groups: [], fields: {}, version: "", format: "" };
 export function defs(g: string) {
   return schema.fields[g].split(" ").map((def) => {
     const [key, t = ""] = def.split(":");

@@ -107,7 +107,7 @@ func TestDraftLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if draft.SaveNo != 1 || draft.SchemaVersion != "4.2" || draft.CreatedBy != "Alice" {
+	if draft.SaveNo != 1 || draft.SchemaVersion != model.SchemaVersion || draft.CreatedBy != "Alice" {
 		t.Fatalf("草稿：%+v", draft.DraftInfo)
 	}
 	var doc model.Document
@@ -135,7 +135,7 @@ func TestDraftLifecycle(t *testing.T) {
 
 	// 驗證失敗不寫入
 	var invalid *ValidationError
-	if _, err := s.SaveDraft(ctx, bob, draft.ID, 2, []byte(`{"schemaVersion":"4.2"}`)); !errors.As(err, &invalid) || !invalid.Report.Invalid() {
+	if _, err := s.SaveDraft(ctx, bob, draft.ID, 2, []byte(`{"schemaVersion":"4.3"}`)); !errors.As(err, &invalid) || !invalid.Report.Invalid() {
 		t.Fatalf("無效文件應回傳 ValidationError：%v", err)
 	}
 	if _, err := s.SaveDraft(ctx, bob, draft.ID, 2, []byte(`not json`)); !errors.As(err, &invalid) {
@@ -146,9 +146,9 @@ func TestDraftLifecycle(t *testing.T) {
 		t.Fatalf("失敗的儲存不得改變草稿：%+v %v", got.DraftInfo, err)
 	}
 
-	m, drafts, err := s.GetMachine(ctx, m.ID)
-	if err != nil || m.OpenDrafts != 1 || len(drafts) != 1 || drafts[0].ID != draft.ID {
-		t.Fatalf("機台草稿清單：%+v %+v %v", m, drafts, err)
+	detail, err := s.GetMachine(ctx, m.ID)
+	if err != nil || detail.Machine.OpenDrafts != 1 || len(detail.Drafts) != 1 || detail.Drafts[0].ID != draft.ID || len(detail.Revisions) != 0 {
+		t.Fatalf("機台草稿清單：%+v %v", detail, err)
 	}
 	list, err := s.ListMachines(ctx)
 	if err != nil {

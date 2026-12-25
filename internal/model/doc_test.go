@@ -190,7 +190,7 @@ func TestV4ResourceLabelMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, old, err := Decode(b)
-	if err != nil || old || d["schemaVersion"] != "4.2" || len(list(d, "resourceLabels")) != 7 {
+	if err != nil || old || d["schemaVersion"] != SchemaVersion || len(list(d, "resourceLabels")) != 7 {
 		t.Fatal("migration", err, d)
 	}
 	if p := Analyze(d); p.Invalid() || !slices.Equal(p.Required["infer"], []string{"aCfg", "aDetect", "aInfer", "aOCR"}) {
@@ -283,7 +283,7 @@ func TestDeviceLabelMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	migrated, old, err := Decode(b)
-	if err != nil || old || migrated["schemaVersion"] != "4.2" {
+	if err != nil || old || migrated["schemaVersion"] != SchemaVersion {
 		t.Fatal(err, migrated)
 	}
 	p := Analyze(migrated)
@@ -318,7 +318,7 @@ func TestDeviceLabelMigration(t *testing.T) {
 	}
 	reopened, _, err := Decode(encoded)
 	if err != nil || !reflect.DeepEqual(migrated, reopened) {
-		t.Fatal("4.2 round trip", err)
+		t.Fatal("4.3 round trip", err)
 	}
 	get(d, "resourceLabels", 0)["deviceId"] = "h"
 	mixed, err := yaml.Marshal(d)

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/weya3701/InfraLens/internal/model"
 )
 
 type Draft struct {
@@ -52,8 +54,13 @@ func getDraft(ctx context.Context, q interface {
 	QueryRow(context.Context, string, ...any) pgx.Row
 }, id string) (Draft, error) {
 	var d Draft
-	err := scanDraftInfo(q.QueryRow(ctx, draftQuery, id), &d.DraftInfo, &d.Customer, &d.Code, &d.SchemaVersion, &d.Document)
-	return d, notFound(err)
+	var raw []byte
+	err := scanDraftInfo(q.QueryRow(ctx, draftQuery, id), &d.DraftInfo, &d.Customer, &d.Code, &d.SchemaVersion, &raw)
+	if err != nil {
+		return d, notFound(err)
+	}
+	d.Document, err = upgraded(raw)
+	return d, err
 }
 
 func (s *Store) GetDraft(ctx context.Context, id string) (Draft, error) {
@@ -86,7 +93,13 @@ WHERE m.id = $1 AND m.archived_at IS NULL`, machineID).Scan(&customer, &code, &l
 		}
 		doc = liveDoc
 	}
-	body, version, err := prepare(customer, code, doc)
+	// Imports may carry any status (e.g. an as-built file); later saves are
+	// checked against the previous save.
+	parsed, err := decode(doc)
+	if err != nil {
+		return Draft{}, err
+	}
+	body, version, err := prepare(customer, code, parsed)
 	if err != nil {
 		return Draft{}, err
 	}
@@ -120,41 +133,22 @@ func (s *Store) SaveDraft(ctx context.Context, userID, draftID string, expectedS
 		return Draft{}, err
 	}
 	defer tx.Rollback(ctx)
-	var saveNo int
-	var closed bool
-	var customer, code string
-	err = tx.QueryRow(ctx, `
-SELECT d.save_no, d.closed_at IS NOT NULL, c.name, m.code
-FROM drafts d
-JOIN machines m ON m.id = d.machine_id
-JOIN customers c ON c.id = m.customer_id
-WHERE d.id = $1
-FOR UPDATE OF d`, draftID).Scan(&saveNo, &closed, &customer, &code)
-	if err != nil {
-		return Draft{}, notFound(err)
-	}
-	if closed {
-		return Draft{}, ErrClosed
-	}
-	if saveNo != expectedSaveNo {
-		current, err := getDraft(ctx, tx, draftID)
-		if err != nil {
-			return Draft{}, err
-		}
-		return Draft{}, &ConflictError{Current: current}
-	}
-	body, version, err := prepare(customer, code, doc)
+	cur, err := lockDraft(ctx, tx, draftID, expectedSaveNo)
 	if err != nil {
 		return Draft{}, err
 	}
-	next := saveNo + 1
-	_, err = tx.Exec(ctx, `
-INSERT INTO draft_saves (draft_id, save_no, schema_version, document, saved_by)
-VALUES ($1, $2, $3, $4::jsonb, $5)`, draftID, next, version, string(body), userID)
+	parsed, err := decode(doc)
 	if err != nil {
 		return Draft{}, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE drafts SET save_no = $2 WHERE id = $1`, draftID, next); err != nil {
+	body, version, err := prepare(cur.customer, cur.code, parsed)
+	if err != nil {
+		return Draft{}, err
+	}
+	if issues := model.CheckTransitions(cur.doc, parsed); len(issues) > 0 {
+		return Draft{}, &ValidationError{Report: model.Report{Issues: issues}}
+	}
+	if err := writeSave(ctx, tx, draftID, cur.saveNo+1, version, body, userID); err != nil {
 		return Draft{}, err
 	}
 	d, err := getDraft(ctx, tx, draftID)
@@ -162,4 +156,64 @@ VALUES ($1, $2, $3, $4::jsonb, $5)`, draftID, next, version, string(body), userI
 		return Draft{}, err
 	}
 	return d, tx.Commit(ctx)
+}
+
+// draftState is a draft locked FOR UPDATE inside a transaction.
+type draftState struct {
+	machineID, customer, code string
+	baseRevisionID            *string
+	saveNo                    int
+	doc                       model.Document
+}
+
+// lockDraft locks an open draft and checks that expectedSaveNo is still its
+// latest save; otherwise it returns *ConflictError with the latest save.
+func lockDraft(ctx context.Context, tx pgx.Tx, draftID string, expectedSaveNo int) (draftState, error) {
+	var st draftState
+	var closed bool
+	var raw []byte
+	// Lock the draft row alone: with a join, a concurrent save that bumps
+	// save_no would make PostgreSQL re-check the join and drop the row.
+	err := tx.QueryRow(ctx, `
+SELECT machine_id, base_revision_id, save_no, closed_at IS NOT NULL
+FROM drafts WHERE id = $1 FOR UPDATE`, draftID).Scan(&st.machineID, &st.baseRevisionID, &st.saveNo, &closed)
+	if err != nil {
+		return st, notFound(err)
+	}
+	if closed {
+		return st, ErrClosed
+	}
+	if st.saveNo != expectedSaveNo {
+		current, err := getDraft(ctx, tx, draftID)
+		if err != nil {
+			return st, err
+		}
+		return st, &ConflictError{Current: current}
+	}
+	err = tx.QueryRow(ctx, `
+SELECT c.name, m.code, s.document
+FROM draft_saves s
+JOIN machines m ON m.id = $2
+JOIN customers c ON c.id = m.customer_id
+WHERE s.draft_id = $1 AND s.save_no = $3`, draftID, st.machineID, st.saveNo).Scan(&st.customer, &st.code, &raw)
+	if err != nil {
+		return st, err
+	}
+	st.doc, err = decode(raw)
+	if err != nil {
+		return st, err
+	}
+	model.Analyze(st.doc) // normalizes numbers for comparisons
+	return st, nil
+}
+
+func writeSave(ctx context.Context, tx pgx.Tx, draftID string, next int, version string, body []byte, userID string) error {
+	_, err := tx.Exec(ctx, `
+INSERT INTO draft_saves (draft_id, save_no, schema_version, document, saved_by)
+VALUES ($1, $2, $3, $4::jsonb, $5)`, draftID, next, version, string(body), userID)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE drafts SET save_no = $2 WHERE id = $1`, draftID, next)
+	return err
 }

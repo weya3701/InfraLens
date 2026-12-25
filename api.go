@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/weya3701/InfraLens/internal/model"
 	"github.com/weya3701/InfraLens/internal/store"
 )
 
@@ -50,14 +51,17 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 func storeError(w http.ResponseWriter, err error) {
 	var invalid *store.ValidationError
 	var conflict *store.ConflictError
+	var lifecycle *store.LifecycleError
 	switch {
 	case errors.As(err, &invalid):
 		writeJSON(w, 422, map[string]any{"error": invalid.Error(), "report": invalid.Report})
+	case errors.As(err, &lifecycle):
+		writeJSON(w, 422, map[string]any{"error": lifecycle.Error(), "report": model.Report{Issues: lifecycle.Issues}, "changes": lifecycle.Changes})
 	case errors.As(err, &conflict):
 		writeJSON(w, 409, map[string]any{"error": conflict.Error(), "current": conflict.Current})
 	case errors.Is(err, store.ErrNotFound):
 		apiError(w, 404, err.Error())
-	case errors.Is(err, store.ErrExists), errors.Is(err, store.ErrClosed):
+	case errors.Is(err, store.ErrExists), errors.Is(err, store.ErrClosed), errors.Is(err, store.ErrStaleBase):
 		apiError(w, 409, err.Error())
 	case errors.Is(err, store.ErrNoBase):
 		apiError(w, 400, err.Error())
@@ -114,12 +118,12 @@ func (a *dbAPI) handler() http.Handler {
 		writeJSON(w, 201, m)
 	})
 	mux.HandleFunc("GET /api/machines/{id}", withID(func(w http.ResponseWriter, r *http.Request, id string) {
-		m, drafts, err := a.store.GetMachine(r.Context(), id)
+		detail, err := a.store.GetMachine(r.Context(), id)
 		if err != nil {
 			storeError(w, err)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"machine": m, "drafts": drafts})
+		writeJSON(w, 200, detail)
 	}))
 	mux.HandleFunc("POST /api/machines/{id}/drafts", withID(func(w http.ResponseWriter, r *http.Request, id string) {
 		var req struct {
@@ -171,6 +175,61 @@ func (a *dbAPI) handler() http.Handler {
 			return
 		}
 		writeJSON(w, 200, d)
+	}))
+	mux.HandleFunc("POST /api/drafts/{id}/order", withID(func(w http.ResponseWriter, r *http.Request, id string) {
+		var req struct {
+			SaveNo   int
+			OrderRef string
+			Items    []string
+			DryRun   bool
+		}
+		if !readJSON(w, r, &req) {
+			return
+		}
+		if req.SaveNo < 1 || len(req.Items) > 1000 {
+			apiError(w, 400, "須提供 saveNo 與 items")
+			return
+		}
+		res, err := a.store.Order(r.Context(), a.userID, id, req.SaveNo, req.OrderRef, req.Items, req.DryRun)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, map[bool]int{true: 200, false: 201}[req.DryRun], res)
+	}))
+	mux.HandleFunc("POST /api/drafts/{id}/activate", withID(func(w http.ResponseWriter, r *http.Request, id string) {
+		var req struct {
+			SaveNo     int
+			Items      []string
+			VerifiedBy string
+			VerifiedAt string
+			Evidence   string
+			DryRun     bool
+		}
+		if !readJSON(w, r, &req) {
+			return
+		}
+		if req.SaveNo < 1 || len(req.Items) > 1000 {
+			apiError(w, 400, "須提供 saveNo 與 items")
+			return
+		}
+		res, err := a.store.Activate(r.Context(), a.userID, id, store.ActivationInput{
+			SaveNo: req.SaveNo, Items: req.Items, VerifiedBy: req.VerifiedBy,
+			VerifiedAt: req.VerifiedAt, Evidence: req.Evidence, DryRun: req.DryRun,
+		})
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, map[bool]int{true: 200, false: 201}[req.DryRun], res)
+	}))
+	mux.HandleFunc("GET /api/revisions/{id}", withID(func(w http.ResponseWriter, r *http.Request, id string) {
+		rev, err := a.store.GetRevision(r.Context(), id)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, 200, rev)
 	}))
 	return mux
 }

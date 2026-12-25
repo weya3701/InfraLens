@@ -72,7 +72,7 @@ func handler(host string, api *dbAPI) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		out := json.NewEncoder(w)
 		if r.URL.Path == "/schema" && r.Method == "GET" {
-			out.Encode(map[string]any{"groups": model.Groups, "fields": model.Fields, "version": version})
+			out.Encode(map[string]any{"groups": model.Groups, "fields": model.Fields, "version": version, "format": model.SchemaVersion})
 			return
 		}
 		if r.Method != "POST" || r.Header.Get("X-InfraLens") != "1" {

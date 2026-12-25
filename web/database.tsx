@@ -2,7 +2,14 @@ import { useEffect, useState } from "react";
 import { ChevronDown, FilePlus2, FolderOpen, Plus } from "lucide-react";
 import type { Doc } from "./core";
 import { Modal } from "./editor";
-import { db, when, type Draft, type DraftInfo, type Machine } from "./db";
+import {
+  db,
+  when,
+  type Draft,
+  type DraftInfo,
+  type Machine,
+  type Revision,
+} from "./db";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -12,15 +19,18 @@ export function DatabaseDialog({
   openDraftId,
   close,
   open,
+  view,
 }: {
   current: Doc;
   openDraftId?: string;
   close: () => void;
   open: (draft: Draft) => void;
+  view: (revision: Revision) => void;
 }) {
   const [machines, setMachines] = useState<Machine[]>();
   const [expanded, expand] = useState("");
   const [drafts, setDrafts] = useState<DraftInfo[]>([]);
+  const [revisions, setRevisions] = useState<Revision[]>([]);
   const [customer, setCustomer] = useState(current.machine.customer || "");
   const [code, setCode] = useState(current.machine.id || "");
   const [title, setTitle] = useState("草稿 " + today());
@@ -42,7 +52,9 @@ export function DatabaseDialog({
   async function show(id: string) {
     if (expanded === id) return expand("");
     await run(async () => {
-      setDrafts((await db.machine(id)).drafts);
+      const detail = await db.machine(id);
+      setDrafts(detail.drafts);
+      setRevisions(detail.revisions);
       expand(id);
     });
   }
@@ -61,6 +73,7 @@ export function DatabaseDialog({
               const m = await db.createMachine(customer.trim(), code.trim());
               setMachines(await db.machines());
               setDrafts([]);
+              setRevisions([]);
               expand(m.id);
             });
           }}
@@ -190,6 +203,36 @@ export function DatabaseDialog({
                     <small className="hint">
                       客戶與機台代號以資料庫為準，儲存時會覆寫文件中的值。
                     </small>
+                    {revisions.length > 0 && (
+                      <div className="revisions">
+                        <b>版本紀錄</b>
+                        {revisions.map((r) => (
+                          <div className="draft-row" key={r.id}>
+                            <div className="grow">
+                              <b>
+                                第 {r.no} 版 ·{" "}
+                                {r.kind === "order"
+                                  ? "下單基準 " + (r.orderRef || "")
+                                  : "上線"}
+                                {r.id === m.liveRevisionId && "（目前線上）"}
+                              </b>
+                              <small>
+                                {r.items.length} 項 · {r.createdBy} ·{" "}
+                                {when(r.createdAt)}
+                                {r.activation &&
+                                  " · 核對 " +
+                                    r.activation.verifiedBy +
+                                    " / " +
+                                    r.activation.evidence}
+                              </small>
+                            </div>
+                            <button disabled={busy} onClick={() => view(r)}>
+                              檢視
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
               </li>
