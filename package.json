@@ -1,7 +1,7 @@
 {
   "name": "infralens",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.3.0",
   "scripts": {
     "check": "tsc --noEmit",
     "build": "npm run check && esbuild web/main.tsx --bundle --minify --outfile=dist/app.js --target=es2020 --legal-comments=eof --loader:.woff2=dataurl",

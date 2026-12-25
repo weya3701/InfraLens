@@ -127,7 +127,7 @@ infra/scripts/db.sh gotest # 含資料庫整合測試，會建立獨立的 infra
 程式在 `127.0.0.1` 的隨機埠啟動，並嘗試開啟預設瀏覽器，終端機會印出網址：
 
 ```
-InfraLens 1.2.0 http://127.0.0.1:53712
+InfraLens 1.3.0 http://127.0.0.1:53712
 資料庫：未設定，使用離線模式
 ```
 
@@ -171,7 +171,7 @@ export $(infra/scripts/db.sh url | grep -o 'DATABASE_URL=.*')
 看到下列訊息代表已連上資料庫：
 
 ```
-InfraLens 1.2.0 http://127.0.0.1:8787
+InfraLens 1.3.0 http://127.0.0.1:8787
 資料庫：已連線，結構版本 0004_resource_catalog
 ```
 
