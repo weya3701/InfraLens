@@ -1,9 +1,12 @@
-// InfraLens is a local editor. Without DATABASE_URL it is stateless; with it,
-// /api/* stores machines and drafts in PostgreSQL. It never reads user-supplied paths.
+// InfraLens is an infrastructure editor. Without DATABASE_URL it is a stateless
+// local tool; with it, /api/* stores machines and drafts in PostgreSQL and the
+// service may be shared over HTTPS (see listen.go). It never reads
+// user-supplied paths.
 package main
 
 import (
 	"context"
+	"crypto/tls"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -47,14 +50,20 @@ func latestMigration() string {
 
 const version = "1.2.0"
 
-func handler(host string, api *dbAPI) http.Handler {
+func handler(s site, api *dbAPI) http.Handler {
+	if api != nil {
+		api.site = s
+	}
 	apiHandler := api.handler()
 	assets := map[string]string{"/": "web/index.html", "/app.js": "dist/app.js", "/app.css": "dist/app.css", "/sample": "examples/ACME-M01.yaml", "/template": "examples/template-full.yaml"}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; base-uri 'none'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if origin := r.Header.Get("Origin"); r.Host != host || origin != "" && origin != "http://"+host {
+		if s.secure(r) {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		if !s.allowed(r) {
 			http.Error(w, "Forbidden", 403)
 			return
 		}
@@ -125,7 +134,10 @@ func handler(host string, api *dbAPI) http.Handler {
 	})
 }
 func main() {
-	addr := flag.String("addr", "127.0.0.1:0", "IPv4 loopback address")
+	addr := flag.String("addr", "127.0.0.1:0", "IPv4 listen address; anything but loopback requires -tls-cert, -tls-key and -public-url")
+	tlsCert := flag.String("tls-cert", os.Getenv("INFRALENS_TLS_CERT"), "TLS certificate chain PEM file (default $INFRALENS_TLS_CERT)")
+	tlsKey := flag.String("tls-key", os.Getenv("INFRALENS_TLS_KEY"), "TLS private key PEM file (default $INFRALENS_TLS_KEY)")
+	publicURL := flag.String("public-url", os.Getenv("INFRALENS_PUBLIC_URL"), "https:// address users open, directly or via a reverse proxy (default $INFRALENS_PUBLIC_URL)")
 	headless := flag.Bool("no-open", false, "do not open browser")
 	databaseURL := flag.String("database-url", os.Getenv("DATABASE_URL"), "PostgreSQL URL for infralens_app (default $DATABASE_URL); empty keeps offline mode")
 	createAdmin := flag.String("create-admin", "", "create an admin account with this username, then exit (password from $INFRALENS_PASSWORD or prompt)")
@@ -136,6 +148,19 @@ func main() {
 		}
 		return
 	}
+	cfg, err := parseListen(*addr, *tlsCert, *tlsKey, *publicURL)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if cfg.publicURL != nil && *databaseURL == "" {
+		log.Fatal("離線模式只供本機使用；設定公開網址時須同時設定 DATABASE_URL")
+	}
+	var tlsConfig *tls.Config
+	if cfg.tls() {
+		if tlsConfig, err = cfg.tlsConfig(); err != nil {
+			log.Fatal(err)
+		}
+	}
 	var api *dbAPI
 	if *databaseURL != "" {
 		a, st, err := openDatabase(*databaseURL, latestMigration())
@@ -145,23 +170,23 @@ func main() {
 		defer st.Close()
 		api = a
 	}
-	a, e := net.ResolveTCPAddr("tcp4", *addr)
-	if e != nil || !a.IP.IsLoopback() {
-		log.Fatal("Use a loopback address")
-	}
-	listener, e := net.ListenTCP("tcp4", a)
+	tcp, e := net.ListenTCP("tcp4", cfg.addr)
 	if e != nil {
 		log.Fatal(e)
 	}
-	host := listener.Addr().String()
-	url := "http://" + host
+	host := tcp.Addr().String()
+	url := cfg.url(host)
+	var listener net.Listener = tcp
+	if tlsConfig != nil {
+		listener = tls.NewListener(tcp, tlsConfig)
+	}
 	fmt.Println("InfraLens", version, url)
 	if api != nil {
 		fmt.Println("資料庫：已連線，結構版本", latestMigration())
 	} else {
 		fmt.Println("資料庫：未設定，使用離線模式")
 	}
-	if !*headless {
+	if !*headless && cfg.addr.IP != nil && cfg.addr.IP.IsLoopback() {
 		cmd := exec.Command("xdg-open", url)
 		switch runtime.GOOS {
 		case "darwin":
@@ -171,7 +196,7 @@ func main() {
 		}
 		go cmd.Run()
 	}
-	srv := http.Server{Handler: handler(host, api), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second}
+	srv := http.Server{Handler: handler(cfg.site(host), api), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second}
 	// Ctrl+C or SIGTERM (infra/scripts/infralens.sh stop) lets in-flight
 	// requests finish, then closes the database pool.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -72,10 +72,10 @@
 | ---------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
 | 作業系統   | macOS（Apple Silicon 或 Intel）、Linux                                         | Windows 可執行離線模式；資料庫腳本需要 bash，請在 WSL 2 內操作        |
 | 瀏覽器     | 桌面版 Chrome、Edge、Firefox 或 Safari 的近期版本                              | 不支援手機版面                                                        |
-| 網路       | 只需本機連線                                                                   | 服務只接受 `127.0.0.1`，執行期間不需要外網                            |
+| 網路       | 預設只需本機連線                                                               | 預設只接受 `127.0.0.1`；開放其他電腦連線見 4.6，執行期間不需要外網    |
 | Docker     | Docker Desktop 或 Docker Engine，含 Docker Compose v2（`docker compose` 指令） | 只有資料庫模式需要                                                    |
 | 命令列工具 | bash、openssl、shasum                                                          | macOS 內建；Linux 請確認已安裝 `openssl` 與提供 `shasum` 的 perl 套件 |
-| 連接埠     | 資料庫預設 `5432`；InfraLens 預設隨機埠，可用 `-addr` 指定                     | 只綁定 `127.0.0.1`，不對外開放                                        |
+| 連接埠     | 資料庫預設 `5432`；InfraLens 預設隨機埠，可用 `-addr` 指定                     | 資料庫只綁定 `127.0.0.1`；InfraLens 未設定 TLS 時同樣不對外開放       |
 
 資料庫由 `infra/docker-compose.yml` 啟動官方 `postgres:18.7` 映像檔，資料保存在 Docker 資料卷 `infralens-pgdata`。
 
@@ -181,8 +181,11 @@ InfraLens 1.2.0 http://127.0.0.1:8787
 
 | 參數                   | 預設                    | 說明                                                                                |
 | ---------------------- | ----------------------- | ----------------------------------------------------------------------------------- |
-| `-addr`                | `127.0.0.1:0`           | 監聽位址，只接受 IPv4 loopback。`:0` 代表隨機埠                                     |
-| `-no-open`             | 關閉                    | 不自動開啟瀏覽器                                                                    |
+| `-addr`                | `127.0.0.1:0`           | IPv4 監聽位址，`:0` 代表隨機埠。非 loopback 位址須同時設定下面三項，見 4.6          |
+| `-tls-cert`            | `INFRALENS_TLS_CERT`    | TLS 憑證鏈（PEM）。設定後改以 HTTPS 提供服務                                        |
+| `-tls-key`             | `INFRALENS_TLS_KEY`     | TLS 私鑰（PEM），須與 `-tls-cert` 同時設定                                          |
+| `-public-url`          | `INFRALENS_PUBLIC_URL`  | 使用者開啟的 `https://` 網址（直接或經反向代理）。須搭配資料庫模式                  |
+| `-no-open`             | 關閉                    | 不自動開啟瀏覽器。監聽非 loopback 位址時一律不開啟                                  |
 | `-database-url`        | 環境變數 `DATABASE_URL` | PostgreSQL 連線字串（使用 `infralens_app` 帳號）。空白時為離線模式                  |
 | `-create-admin <帳號>` | —                       | 建立系統管理員後結束，不啟動服務。密碼取自 `INFRALENS_PASSWORD`，未設定時互動式輸入 |
 
@@ -210,6 +213,66 @@ make build
 ```
 
 服務啟動時會比對資料庫結構版本與程式需要的版本，不會自動升級資料表。版本不符時會拒絕啟動並提示原因。
+
+### 4.6 開放其他電腦連線
+
+預設只有執行服務的那台電腦能使用。要讓其他人以瀏覽器連線，必須使用 HTTPS：登入密碼與工作階段 Cookie 不會以純 HTTP 傳到網路上。程式會拒絕「監聽非本機位址但未設定 TLS」的組合，沒有略過的選項。離線模式沒有登入與權限，只供本機使用。
+
+先準備主機名稱（例如 `infralens.example.com`）與對應的憑證，可用公司內部 CA 或 Let's Encrypt 簽發。接著二擇一：
+
+**方式 A：由 InfraLens 直接提供 HTTPS**
+
+```sh
+./bin/infralens -no-open -addr 0.0.0.0:8443 \
+  -tls-cert /etc/infralens/tls/fullchain.pem \
+  -tls-key /etc/infralens/tls/privkey.pem \
+  -public-url https://infralens.example.com:8443
+```
+
+使用 `infra/scripts/infralens.sh` 時，改在 `infra/.env` 設定：
+
+```sh
+INFRALENS_ADDR=0.0.0.0:8443
+INFRALENS_TLS_CERT=/etc/infralens/tls/fullchain.pem
+INFRALENS_TLS_KEY=/etc/infralens/tls/privkey.pem
+INFRALENS_PUBLIC_URL=https://infralens.example.com:8443
+```
+
+- 憑證只在啟動時讀取，更新憑證後請 `infra/scripts/infralens.sh restart`。
+- 最低 TLS 1.2。私鑰檔請設為只有執行帳號可讀（`chmod 600`）。
+- 記得在防火牆開放該連接埠。
+
+**方式 B：放在反向代理後面**
+
+已有 nginx、Caddy 或負載平衡器時，由代理處理 TLS，InfraLens 維持只監聽本機，只需設定公開網址：
+
+```sh
+INFRALENS_ADDR=127.0.0.1:8787
+INFRALENS_PUBLIC_URL=https://infralens.example.com
+```
+
+代理須轉送原本的 `Host` 標頭，且只以 HTTPS 對外。Caddy 範例：
+
+```
+infralens.example.com {
+  reverse_proxy 127.0.0.1:8787
+}
+```
+
+nginx 範例（`location /` 內）：
+
+```
+proxy_pass http://127.0.0.1:8787;
+proxy_set_header Host $host;
+client_max_body_size 5m;
+```
+
+**兩種方式共同的行為**
+
+- 服務只回應公開網址與本機監聽位址這兩個 Host，並檢查瀏覽器的 `Origin`，其他來源一律回傳 403（防止 DNS rebinding 與跨站請求）。
+- 經由公開網址的回應會加上 `Strict-Transport-Security`，工作階段 Cookie 標為 `Secure`。
+- 在伺服器本機仍可用 `http://127.0.0.1:<埠>`（方式 B）或 `https://127.0.0.1:<埠>`（方式 A）操作。
+- 登入失敗鎖定以帳號計算（連續 5 次鎖 1 分鐘）。對外開放後，知道帳號名稱的人可以讓該帳號暫時無法登入；建議只在公司內網或 VPN 內開放。
 
 ## 5. 資料庫管理腳本
 
@@ -243,7 +306,8 @@ make build
 | `資料庫尚未初始化` 或 `資料庫版本 … 落後於程式需要的 …` | 執行 `infra/scripts/db.sh migrate`                                                                                           |
 | `資料庫版本 … 比程式新`                                 | 程式版本較舊，請更新並重新建置                                                                                               |
 | `無法連線資料庫`                                        | 確認資料庫已啟動（`status`），且 `DATABASE_URL` 的密碼與 `infra/.env` 一致                                                   |
-| `Use a loopback address`                                | `-addr` 只能使用 `127.0.0.1`                                                                                                 |
+| `監聽非本機位址時須設定 TLS 憑證…`                      | 非 `127.0.0.1` 的 `-addr` 須同時設定 `-tls-cert`、`-tls-key` 與 `-public-url`，見 4.6                                        |
+| 其他電腦開啟網址時顯示 `Forbidden`                      | 網址的主機名稱與 `-public-url` 不一致，或反向代理沒有轉送 `Host` 標頭                                                        |
 | 登入頁顯示「帳號或密碼錯誤」                            | 確認帳號為小寫；連續失敗 5 次會鎖定 1 分鐘                                                                                   |
 | 忘記唯一管理員的密碼                                    | 以 `-create-admin` 建立另一個管理員帳號，登入後在「系統管理」重設原帳號密碼                                                  |
 | 更改 `infra/.env` 的密碼後無法連線                      | 帳號只在資料卷第一次初始化時建立。請以 `infra/scripts/db.sh psql super` 執行 `ALTER ROLE` 同步，或在不需要資料時執行 `reset` |
