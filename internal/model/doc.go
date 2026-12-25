@@ -18,23 +18,24 @@ type Document = map[string]any
 // Fields are shared with the metadata editor. ? makes a field optional,
 // @ denotes a typed reference, * a set, and | an enumeration.
 var Fields = map[string]string{
-	"machine":      "customer id state:planned|asBuilt ownerTeam verifiedBy? verifiedAt? evidence?",
-	"racks":        "name capacityU:int",
-	"devices":      "name kind:server|switch|firewall rackId?:@racks startU?:int heightU?:int cpuCores?:int ramGiB?:int diskGiB?:int os? gpu? model? serial?",
-	"ports":        "name deviceId:@devices mac? speedMbps?:int",
-	"links":        "portA:@ports portB:@ports",
-	"networks":     "name zone:external|dmz|internal cidr vlanId?:int gateway?",
-	"addresses":    "portId:@ports networkId:@networks ip",
-	"software":     "name kind:inHouse|thirdParty version deviceId:@devices runtime artifactIds:*artifacts features?:features enabledFeatures?:*keys deployAfter:*software healthCheck?:health",
-	"services":     "name softwareId:@software addressId:@addresses protocol:tcp|udp port:int",
-	"dependencies": "sourceId:@services targetId:@services",
-	"rules":        "firewallId:@devices src dst protocol:tcp|udp port:int action:allow|deny purpose serviceId?:@services",
-	"repositories": "type:oci|http|git base",
-	"artifacts":    "type:image|model|binary|config repositoryId:@repositories path version tag? revision? digest? target?",
-	"health":       "type:tcp|http|manual serviceId?:@services scheme?:http|https path? expectedStatus?:int expectation?",
-	"features":     "key artifactIds:*artifacts",
+	"machine":        "customer id state:planned|asBuilt ownerTeam verifiedBy? verifiedAt? evidence?",
+	"racks":          "name capacityU:int",
+	"devices":        "name kind:server|switch|firewall rackId?:@racks startU?:int heightU?:int cpuCores?:int ramGiB?:int diskGiB?:int os? gpu? model? serial?",
+	"ports":          "name deviceId:@devices mac? speedMbps?:int",
+	"links":          "portA:@ports portB:@ports",
+	"networks":       "name zone:external|dmz|internal cidr vlanId?:int gateway?",
+	"addresses":      "portId:@ports networkId:@networks ip",
+	"software":       "name kind:inHouse|thirdParty version deviceId:@devices runtime resourceLabelIds:*resourceLabels features?:features enabledFeatures?:*keys deployAfter:*software healthCheck?:health",
+	"services":       "name softwareId:@software addressId:@addresses protocol:tcp|udp port:int",
+	"dependencies":   "sourceId:@services targetId:@services",
+	"rules":          "firewallId:@devices src dst protocol:tcp|udp port:int action:allow|deny purpose serviceId?:@services",
+	"repositories":   "type:oci|http|git base",
+	"resourceLabels": "name",
+	"artifacts":      "type:image|model|binary|config repositoryId:@repositories resourceLabelIds:*resourceLabels path version tag? revision? digest? target?",
+	"health":         "type:tcp|http|manual serviceId?:@services scheme?:http|https path? expectedStatus?:int expectation?",
+	"features":       "key resourceLabelIds:*resourceLabels",
 }
-var Groups = []string{"racks", "devices", "ports", "links", "networks", "addresses", "software", "services", "dependencies", "rules", "repositories", "artifacts"}
+var Groups = []string{"racks", "devices", "ports", "links", "networks", "addresses", "software", "services", "dependencies", "rules", "repositories", "resourceLabels", "artifacts"}
 
 func init() {
 	for _, k := range Groups {
@@ -108,7 +109,94 @@ func Decode(data []byte) (Document, bool, error) {
 			}
 		}
 	}
+	if d["schemaVersion"] == "4.0" {
+		if err := migrateResourceLabels(d); err != nil {
+			return nil, false, err
+		}
+	}
 	return d, old, nil
+}
+
+// Each old resource gets a stable label. Preserve dangling requirements as labels
+// too, so removing a resource never removes the installation's declared need.
+func migrateResourceLabels(d Document) error {
+	if _, exists := d["resourceLabels"]; exists {
+		return fmt.Errorf("4.0 舊檔已有 resourceLabels，無法安全轉換")
+	}
+	used := map[string]bool{"machine": true, "__proto__": true, "constructor": true}
+	for _, g := range Groups {
+		for _, x := range list(d, g) {
+			used[Str(row(x), "id")] = true
+		}
+	}
+	labels := []any{}
+	byResource := map[string]string{}
+	labelFor := func(id string) string {
+		if label, ok := byResource[id]; ok {
+			return label
+		}
+		n := len(labels) + 1
+		key := fmt.Sprintf("resourceLabel%d", n)
+		for used[key] {
+			n++
+			key = fmt.Sprintf("resourceLabel%d", n)
+		}
+		used[key] = true
+		labels = append(labels, Row{"id": key, "name": id})
+		byResource[id] = key
+		return key
+	}
+	for _, x := range list(d, "artifacts") {
+		a := row(x)
+		if a == nil {
+			continue
+		}
+		if _, exists := a["resourceLabelIds"]; exists {
+			return fmt.Errorf("4.0 舊檔欄位衝突 resourceLabelIds")
+		}
+		a["resourceLabelIds"] = []any{labelFor(Str(a, "id"))}
+	}
+	convert := func(r Row) error {
+		if _, exists := r["resourceLabelIds"]; exists {
+			return fmt.Errorf("4.0 舊檔欄位衝突 resourceLabelIds")
+		}
+		refs, ok := r["artifactIds"].([]any)
+		if !ok {
+			return fmt.Errorf("舊檔 artifactIds 須為陣列")
+		}
+		out := []any{}
+		for _, x := range refs {
+			id, ok := x.(string)
+			if !ok || !identifier.MatchString(id) {
+				return fmt.Errorf("舊檔資源引用格式錯誤")
+			}
+			out = append(out, labelFor(id))
+		}
+		delete(r, "artifactIds")
+		r["resourceLabelIds"] = out
+		return nil
+	}
+	for _, x := range list(d, "software") {
+		s := row(x)
+		if s == nil {
+			return fmt.Errorf("舊檔軟體格式錯誤")
+		}
+		if err := convert(s); err != nil {
+			return err
+		}
+		for _, x := range list(s, "features") {
+			f := row(x)
+			if f == nil {
+				return fmt.Errorf("舊檔功能格式錯誤")
+			}
+			if err := convert(f); err != nil {
+				return err
+			}
+		}
+	}
+	d["resourceLabels"] = labels
+	d["schemaVersion"] = "4.1"
+	return nil
 }
 
 type Issue struct {
@@ -165,8 +253,8 @@ func Analyze(d Document) Report {
 	c.Required = map[string][]string{}
 	c.Issues = []Issue{}
 	c.Stages = [][]string{}
-	if d["schemaVersion"] != "4.0" {
-		c.bad("V01", nil, "schemaVersion", "只接受 4.0，舊檔請由開啟 YAML 升級")
+	if d["schemaVersion"] != "4.1" {
+		c.bad("V01", nil, "schemaVersion", "只接受 4.1，舊檔請由開啟 YAML 升級")
 	}
 	allowed := map[string]bool{"machine": true, "schemaVersion": true}
 	for _, g := range Groups {

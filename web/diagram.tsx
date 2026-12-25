@@ -389,6 +389,17 @@ export function diagram(data: Result, v: string, opts: Options = {}) {
         feature,
         ...(detail
           ? [
+              "標籤  " +
+                ([
+                  ...new Set<string>([
+                    ...s.resourceLabelIds,
+                    ...(s.features || [])
+                      .filter((f: Row) => enabled?.includes(f.key))
+                      .flatMap((f: Row) => f.resourceLabelIds),
+                  ]),
+                ]
+                  .map(label)
+                  .join(", ") || "待補"),
               "資源  " + (p.Required[s.id].join(", ") || "來源待補"),
               "核對  " + check,
               team(s),
@@ -810,6 +821,7 @@ export function diagram(data: Result, v: string, opts: Options = {}) {
               repo.type === "oci" && a.tag ? "tag " + a.tag : "",
             ),
             [
+              "標籤  " + (a.resourceLabelIds.map(label).join(", ") || "未設定"),
               ...src,
               a.target ? "→  " + a.target : "",
               !a.digest

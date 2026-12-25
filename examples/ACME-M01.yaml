@@ -1,4 +1,4 @@
-schemaVersion: "4.0"
+schemaVersion: "4.1"
 machine:
   customer: ACME
   id: M01
@@ -34,20 +34,28 @@ repositories:
   - {id: reg, type: oci, base: registry.example.com}
   - {id: models, type: http, base: "https://models.example.com"}
   - {id: gitOps, type: git, base: "https://git.example.com/ops/config.git"}
+resourceLabels:
+  - {id: postgresImage, name: PostgreSQL 映像}
+  - {id: redisImage, name: Redis 映像}
+  - {id: gatewayImage, name: Gateway 映像}
+  - {id: inferImage, name: Inference 映像}
+  - {id: ocrModel, name: OCR 模型}
+  - {id: detectModel, name: Detect 模型}
+  - {id: inferConfig, name: Inference 設定}
 artifacts:
-  - {id: aPg, type: image, repositoryId: reg, path: base/postgres,
+  - {id: aPg, resourceLabelIds: [postgresImage], type: image, repositoryId: reg, path: base/postgres,
      version: "16", tag: "16"}
-  - {id: aRedis, type: image, repositoryId: reg, path: base/redis,
+  - {id: aRedis, resourceLabelIds: [redisImage], type: image, repositoryId: reg, path: base/redis,
      version: "7.2", tag: "7.2"}
-  - {id: aGate, type: image, repositoryId: reg, path: edge/gateway,
+  - {id: aGate, resourceLabelIds: [gatewayImage], type: image, repositoryId: reg, path: edge/gateway,
      version: "1.5", tag: "1.5"}
-  - {id: aInfer, type: image, repositoryId: reg, path: ai/infer,
+  - {id: aInfer, resourceLabelIds: [inferImage], type: image, repositoryId: reg, path: ai/infer,
      version: "2.3.1", tag: "2.3.1"}
-  - {id: aOCR, type: model, repositoryId: models, path: ocr/4.1/text.onnx,
+  - {id: aOCR, resourceLabelIds: [ocrModel], type: model, repositoryId: models, path: ocr/4.1/text.onnx,
      version: "4.1", target: /models/text.onnx}
-  - {id: aDetect, type: model, repositoryId: models, path: detect/3.2/obj.onnx,
+  - {id: aDetect, resourceLabelIds: [detectModel], type: model, repositoryId: models, path: detect/3.2/obj.onnx,
      version: "3.2", target: /models/obj.onnx}
-  - {id: aCfg, type: config, repositoryId: gitOps, path: m01/infer.yaml,
+  - {id: aCfg, resourceLabelIds: [inferConfig], type: config, repositoryId: gitOps, path: m01/infer.yaml,
      version: "7", revision: m01-r7, target: /etc/ai/infer.yaml}
 software:
   - id: pg
@@ -56,7 +64,7 @@ software:
     version: "16"
     deviceId: h
     runtime: Docker
-    artifactIds: [aPg]
+    resourceLabelIds: [postgresImage]
     deployAfter: []
     healthCheck: {type: tcp, serviceId: db}
   - id: redis
@@ -65,7 +73,7 @@ software:
     version: "7.2"
     deviceId: h
     runtime: Docker
-    artifactIds: [aRedis]
+    resourceLabelIds: [redisImage]
     deployAfter: []
     healthCheck: {type: tcp, serviceId: cache}
   - id: infer
@@ -75,11 +83,11 @@ software:
     deviceId: h
     runtime: Docker
     ownerTeam: dev
-    artifactIds: [aInfer, aCfg]
+    resourceLabelIds: [inferImage, inferConfig]
     features:
-      - {key: OCR, artifactIds: [aOCR]}
-      - {key: Detect, artifactIds: [aDetect]}
-      - {key: Barcode, artifactIds: []}
+      - {key: OCR, resourceLabelIds: [ocrModel]}
+      - {key: Detect, resourceLabelIds: [detectModel]}
+      - {key: Barcode, resourceLabelIds: []}
     enabledFeatures: [OCR, Detect]
     deployAfter: [pg, redis]
     healthCheck: {type: http, serviceId: api, scheme: http,
@@ -90,7 +98,7 @@ software:
     version: "1.5"
     deviceId: h
     runtime: Docker
-    artifactIds: [aGate]
+    resourceLabelIds: [gatewayImage]
     deployAfter: [infer]
     healthCheck: {type: http, serviceId: web, scheme: https,
       path: /ready, expectedStatus: 200}

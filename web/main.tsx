@@ -81,6 +81,7 @@ const icons: Record<string, LucideIcon> = {
   dependencies: Workflow,
   rules: ShieldCheck,
   repositories: Database,
+  resourceLabels: Layers,
   artifacts: Package,
 };
 const destination: Record<string, string> = {
@@ -96,6 +97,7 @@ const destination: Record<string, string> = {
   dependencies: "application",
   rules: "security",
   repositories: topology,
+  resourceLabels: topology,
   artifacts: topology,
 };
 function planned(m: Row) {
@@ -430,7 +432,7 @@ function App({ initial }: { initial: Result }) {
     if (t === "features")
       return a.map((f: Row) => (
         <div key={f.key}>
-          {f.key} · {f.artifactIds.join(", ") || "無"}
+          {f.key} · {f.resourceLabelIds.map(label).join(", ") || "無"}
         </div>
       ));
     if (t === "health")
@@ -760,7 +762,8 @@ function App({ initial }: { initial: Result }) {
                   </dl>
                   {group === "software" && (
                     <section>
-                      <b>本次必要資源</b>
+                      <b>標籤配對的必要資源</b>
+                      {!p.Required[sel].length && <p>尚無符合標籤的部署資源</p>}
                       {p.Required[sel].map((id) => (
                         <button
                           key={id}

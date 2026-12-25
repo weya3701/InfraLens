@@ -138,6 +138,13 @@ function fields(
       return (
         <fieldset key={k}>
           <legend>{title}</legend>
+          {k === "resourceLabelIds" && (
+            <small>
+              {g === "artifacts"
+                ? "掛上標籤後，會提供給選用此標籤的軟體。刪除資源不影響標籤與軟體需求。"
+                : "依標籤配對部署資源；選用標籤下的所有資源。請先從左側新增資源標籤。"}
+            </small>
+          )}
           <div className="checks">
             {options.map((id, i) => (
               <label key={i}>
@@ -293,7 +300,7 @@ export function Editor({
 }
 export function empty(machine: Row) {
   return Object.fromEntries([
-    ["schemaVersion", "4.0"],
+    ["schemaVersion", "4.1"],
     ["machine", machine],
     ...schema.groups.map((g) => [g, []]),
   ]) as Doc;

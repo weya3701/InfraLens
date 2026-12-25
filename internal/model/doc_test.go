@@ -120,12 +120,103 @@ func TestSelectionAndResolution(t *testing.T) {
 		t.Fatal(p)
 	}
 	s["enabledFeatures"] = []any{"OCR", "Detect"}
-	get(s, "features", 1)["artifactIds"] = []any{"aOCR"}
+	get(s, "features", 1)["resourceLabelIds"] = []any{"ocrModel"}
 	if p := Analyze(d); p.Invalid() || len(p.Required["infer"]) != 3 {
 		t.Fatal(p)
 	}
 	get(d, "services", 0)["port"] = 8443
 	if p := Analyze(d); p.Invalid() || len(p.Issues) != 8 || get(d, "rules", 0)["port"] != 443 {
 		t.Fatal(p)
+	}
+}
+
+func TestResourceLabelLifecycle(t *testing.T) {
+	d := sample(t)
+	// A resource can match multiple selected labels, but is required only once.
+	get(d, "artifacts", 4)["resourceLabelIds"] = []any{"ocrModel", "detectModel"}
+	p := Analyze(d)
+	if p.Invalid() || len(p.Required["infer"]) != 4 {
+		t.Fatal(p)
+	}
+	// Removing a resource keeps the installation, feature and label intact.
+	d["artifacts"] = slices.Delete(list(d, "artifacts"), 4, 6)
+	p = Analyze(d)
+	if p.Invalid() || !slices.Equal(p.Required["infer"], []string{"aCfg", "aInfer"}) || len(list(d, "resourceLabels")) != 7 {
+		t.Fatal(p)
+	}
+	missing := 0
+	for _, issue := range p.Issues {
+		if issue.Code == "V10" && issue.ID == "infer" && issue.Warning {
+			missing++
+		}
+	}
+	if missing != 2 || !slices.Equal(ids(get(d, "software", 2), "resourceLabelIds"), []string{"inferImage", "inferConfig"}) || !slices.Equal(ids(get(get(d, "software", 2), "features", 1), "resourceLabelIds"), []string{"detectModel"}) {
+		t.Fatal("deletion changed requirements or lost missing-label warnings", p)
+	}
+	// Replacement IDs are independent of every installation's requirements.
+	d["artifacts"] = append(list(d, "artifacts"), Row{
+		"id": "newModel", "type": "model", "repositoryId": "models",
+		"resourceLabelIds": []any{"ocrModel", "detectModel"},
+		"path":             "replacement/model.onnx", "version": "5", "target": "/models/new.onnx",
+	})
+	p = Analyze(d)
+	if p.Invalid() || !slices.Equal(p.Required["infer"], []string{"aCfg", "aInfer", "newModel"}) {
+		t.Fatal(p)
+	}
+	for _, issue := range p.Issues {
+		if issue.Code == "V10" && issue.ID == "infer" {
+			t.Fatal("replacement did not resolve label", issue)
+		}
+	}
+	// Multiple resources on one label are all included.
+	d["artifacts"] = append(list(d, "artifacts"), Row{
+		"id": "extraModel", "type": "model", "repositoryId": "models",
+		"resourceLabelIds": []any{"ocrModel"},
+		"path":             "extra/model.onnx", "version": "1", "target": "/models/extra.onnx",
+	})
+	if p := Analyze(d); p.Invalid() || len(p.Required["infer"]) != 4 {
+		t.Fatal(p)
+	}
+	// The stable label itself still has reference protection.
+	d["resourceLabels"] = slices.Delete(list(d, "resourceLabels"), 4, 5)
+	if p := Analyze(d); !p.Invalid() || !has(p, "V10") {
+		t.Fatal("referenced label deletion should be rejected", p)
+	}
+}
+
+func TestV4ResourceLabelMigration(t *testing.T) {
+	b, err := os.ReadFile("testdata/legacy-v4.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, old, err := Decode(b)
+	if err != nil || old || d["schemaVersion"] != "4.1" || len(list(d, "resourceLabels")) != 7 {
+		t.Fatal("migration", err, d)
+	}
+	if p := Analyze(d); p.Invalid() || !slices.Equal(p.Required["infer"], []string{"aCfg", "aDetect", "aInfer", "aOCR"}) {
+		t.Fatal(p)
+	}
+	for _, s := range list(d, "software") {
+		if _, exists := row(s)["artifactIds"]; exists {
+			t.Fatal("old direct reference remains")
+		}
+	}
+	encoded, err := yaml.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, _, err := Decode(encoded)
+	if err != nil || !reflect.DeepEqual(d, reopened) {
+		t.Fatal("migrated round trip", err)
+	}
+	// Generated label IDs cannot collide with existing document IDs.
+	b = []byte(strings.Replace(string(b), "repositories:\n", "repositories:\n  - {id: resourceLabel1, type: http, base: https://example.com}\n", 1))
+	d, _, err = Decode(b)
+	if err != nil || Analyze(d).Invalid() {
+		t.Fatal("migration ID collision", err)
+	}
+	// Reject mixed formats rather than overwrite user data.
+	if _, _, err := Decode([]byte(strings.Replace(string(b), "artifacts:\n", "resourceLabels: []\nartifacts:\n", 1))); err == nil {
+		t.Fatal("mixed format accepted")
 	}
 }

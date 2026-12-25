@@ -183,12 +183,16 @@ func validBase(kind, base string) bool {
 	return e == nil && u.Hostname() != "" && u.User == nil && u.Scheme == "https" && !strings.ContainsAny(raw, "?#@%\\ \r\n\t") && (u.Path == "" || clean(u.Path)) && (kind != "oci" || u.Path == "" || imagePath.MatchString(u.Path[1:]))
 }
 func (c *checker) resources() {
+	byLabel := map[string][]string{}
 	for _, r := range c.tables["repositories"] {
 		if !validBase(Str(r, "type"), Str(r, "base")) {
 			c.bad("V11", r, "base", "請填 OCI 主機或 HTTPS 來源，不可含憑證、參數或相對路徑")
 		}
 	}
 	for _, a := range c.tables["artifacts"] {
+		for _, label := range ids(a, "resourceLabelIds") {
+			byLabel[label] = append(byLabel[label], Str(a, "id"))
+		}
 		bad := func(k string) { c.bad("V11", a, k, "資源必填欄位缺漏、格式或來源類型不符") }
 		r := c.ref(a, "repositoryId")
 		kind := Str(r, "type")
@@ -261,24 +265,34 @@ func (c *checker) resources() {
 		features := map[string][]string{}
 		for _, x := range list(s, "features") {
 			f := row(x)
-			features[Str(f, "key")] = ids(f, "artifactIds")
+			features[Str(f, "key")] = ids(f, "resourceLabelIds")
 		}
 		if len(features) > 0 && s["enabledFeatures"] == nil {
 			c.warn("V12", s, "enabledFeatures", "待確認啟用功能")
 		}
-		required := ids(s, "artifactIds")
+		labels := ids(s, "resourceLabelIds")
 		for _, key := range ids(s, "enabledFeatures") {
 			a, ok := features[key]
 			if !ok {
 				c.bad("V12", s, "enabledFeatures", "未定義的功能 "+key)
 			}
-			required = append(required, a...)
+			labels = append(labels, a...)
+		}
+		sort.Strings(labels)
+		labels = slices.Compact(labels)
+		required := []string{}
+		for _, label := range labels {
+			matches := byLabel[label]
+			if len(matches) == 0 {
+				c.warn("V10", s, "resourceLabelIds", "標籤「"+Str(c.byID[label], "name")+"」尚無部署資源")
+			}
+			required = append(required, matches...)
 		}
 		sort.Strings(required)
 		required = slices.Compact(required)
 		c.Required[id] = required
-		if len(required) == 0 {
-			c.warn("V10", s, "artifactIds", "資源來源待補")
+		if len(labels) == 0 {
+			c.warn("V10", s, "resourceLabelIds", "資源標籤待補")
 		}
 		targets := map[string]string{}
 		for _, k := range required {
@@ -287,7 +301,7 @@ func (c *checker) resources() {
 				continue
 			}
 			if v := targets[t]; v != "" {
-				c.bad("V16", s, "artifactIds", v+" 與 "+k+" 目的路徑衝突 "+t)
+				c.bad("V16", s, "resourceLabelIds", v+" 與 "+k+" 目的路徑衝突 "+t)
 			}
 			targets[t] = k
 		}

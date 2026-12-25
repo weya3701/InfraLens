@@ -100,6 +100,57 @@ test("new standalone host and referenced deletion protection", async ({
   await expect(p.locator(".paper")).toContainText("獨立主機");
   await expect(p.locator(".paper")).not.toContainText("APP-01");
 });
+test("resource labels survive deletion and resolve a replacement resource", async ({
+  page: p,
+}) => {
+  p.on("dialog", (d) => d.accept());
+  await button(p, "部署").click();
+  await p.locator('.paper [data-id="aDetect"]').click();
+  await button(p, "編輯部署資源").click();
+  await expect(
+    p.getByLabel("Detect 模型 (detectModel)", { exact: true }),
+  ).toBeChecked();
+  await button(p, "取消").click();
+  await p.getByTitle("刪除", { exact: true }).click();
+  await expect(p.locator(".paper")).not.toContainText("obj.onnx");
+  await expect(p.locator(".state")).toHaveText("規劃稿");
+  await p.locator('.paper [data-id="infer"]').first().click();
+  await button(p, "編輯軟體安裝").click();
+  await expect(p.getByLabel("Detect", { exact: true })).toBeChecked();
+  await expect(
+    p
+      .locator("section")
+      .filter({ has: p.locator('input[name="key"][value="Detect"]') })
+      .last()
+      .getByLabel("Detect 模型 (detectModel)", { exact: true }),
+  ).toBeChecked();
+  await button(p, "取消").click();
+
+  await p.getByTitle("新增部署資源", { exact: true }).click();
+  await p.locator('[name="type"]').selectOption("model");
+  await p.locator('[name="repositoryId"]').selectOption("models");
+  await p.getByLabel("Detect 模型 (detectModel)", { exact: true }).check();
+  await p.locator('[name="path"]').fill("detect/4.0/replacement.onnx");
+  await p.locator('[name="version"]').fill("4.0");
+  await p.locator('[name="target"]').fill("/models/replacement.onnx");
+  await apply(p);
+  await expect(p.locator(".paper")).toContainText("replacement.onnx");
+
+  const pending = p.waitForEvent("download");
+  await p.getByText("儲存 YAML", { exact: false }).click();
+  const saved = readFileSync(await (await pending).path());
+  expect(saved.toString()).toContain("resourceLabelIds");
+  expect(saved.toString()).not.toContain("artifactIds");
+  await button(p, "確認已保存").click();
+  await p.locator("input[type=file]").setInputFiles({
+    name: "labels.yaml",
+    mimeType: "text/plain",
+    buffer: saved,
+  });
+  await button(p, "部署").click();
+  await expect(p.locator(".paper")).toContainText("replacement.onnx");
+  await expect(p.locator(".paper")).not.toContainText("obj.onnx");
+});
 test("v3 migration requires reviewing each software instance", async ({
   page: p,
 }) => {

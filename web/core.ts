@@ -34,6 +34,7 @@ export const groups: Record<string, string> = {
   dependencies: "服務呼叫",
   rules: "防火牆規則",
   repositories: "儲存庫",
+  resourceLabels: "資源標籤",
   artifacts: "部署資源",
 };
 export const views: Record<string, string> = {
@@ -82,7 +83,7 @@ export const names: Record<string, string> = {
   ip: "IPv4",
   version: "版本",
   runtime: "執行環境",
-  artifactIds: "必要資源",
+  resourceLabelIds: "資源標籤",
   features: "版本功能",
   enabledFeatures: "啟用功能",
   deployAfter: "等待下列安裝完成",
