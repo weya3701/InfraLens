@@ -24,6 +24,8 @@ const sessionCookie = "infralens_session"
 type dbAPI struct {
 	store   *store.Store
 	limiter *limiter
+	// site decides whether session cookies are marked Secure.
+	site site
 }
 
 var (
@@ -132,14 +134,14 @@ func storeError(w http.ResponseWriter, err error) {
 	}
 }
 
-func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxAge int) {
+func (a *dbAPI) setSessionCookie(w http.ResponseWriter, r *http.Request, token string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    token,
 		Path:     "/",
 		MaxAge:   maxAge,
 		HttpOnly: true,
-		Secure:   r.TLS != nil,
+		Secure:   a.site.secure(r),
 		SameSite: http.SameSiteStrictMode,
 	})
 }
@@ -212,7 +214,7 @@ func (a *dbAPI) handler() http.Handler {
 			storeError(w, err)
 			return
 		}
-		setSessionCookie(w, r, token, int(store.SessionAbsolute.Seconds()))
+		a.setSessionCookie(w, r, token, int(store.SessionAbsolute.Seconds()))
 		writeJSON(w, 200, map[string]any{"user": actor})
 	})
 	mux.HandleFunc("POST /api/logout", func(w http.ResponseWriter, r *http.Request) {
@@ -222,7 +224,7 @@ func (a *dbAPI) handler() http.Handler {
 				return
 			}
 		}
-		setSessionCookie(w, r, "", -1)
+		a.setSessionCookie(w, r, "", -1)
 		writeJSON(w, 200, map[string]any{})
 	})
 	mux.HandleFunc("GET /api/me", a.auth(func(w http.ResponseWriter, r *http.Request, actor store.Actor) {
