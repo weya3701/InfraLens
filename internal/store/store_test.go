@@ -49,6 +49,28 @@ func sampleJSON(t *testing.T) []byte {
 	return out
 }
 
+// testActor creates a password user and returns it as an actor.
+func testActor(s *Store, name string, admin bool) (Actor, error) {
+	u, err := s.CreateUser(context.Background(), nil, NewUser{
+		Username: unique(strings.ToLower(name) + "-"), DisplayName: name, Password: testPassword, Admin: admin,
+	})
+	return Actor{ID: u.ID, Username: u.Username, DisplayName: u.DisplayName, Admin: u.Admin}, err
+}
+
+const testPassword = "correct horse battery"
+
+// grant gives user a role on the machine's customer.
+func grant(t *testing.T, s *Store, admin Actor, machineID string, user Actor, role string) {
+	t.Helper()
+	var customerID string
+	if err := s.pool.QueryRow(context.Background(), `SELECT customer_id FROM machines WHERE id = $1`, machineID).Scan(&customerID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetMember(context.Background(), admin, customerID, user.ID, role); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func unique(prefix string) string {
 	b := make([]byte, 4)
 	rand.Read(b)
@@ -79,11 +101,11 @@ func TestSchemaVersionCheck(t *testing.T) {
 func TestDraftLifecycle(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
-	alice, err := s.EnsureUser(ctx, unique("test|alice-"), "Alice")
+	alice, err := testActor(s, "Alice", true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bob, err := s.EnsureUser(ctx, unique("test|bob-"), "Bob")
+	bob, err := testActor(s, "Bob", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +118,7 @@ func TestDraftLifecycle(t *testing.T) {
 	if _, err := s.CreateMachine(ctx, alice, customer, code); !errors.Is(err, ErrExists) {
 		t.Fatalf("重複機台應回傳 ErrExists：%v", err)
 	}
+	grant(t, s, alice, m.ID, bob, RoleEditor)
 	if _, err := s.CreateMachine(ctx, alice, customer, "M02"); err != nil {
 		t.Fatalf("同客戶第二台機台：%v", err)
 	}
@@ -141,16 +164,16 @@ func TestDraftLifecycle(t *testing.T) {
 	if _, err := s.SaveDraft(ctx, bob, draft.ID, 2, []byte(`not json`)); !errors.As(err, &invalid) {
 		t.Fatalf("非 JSON 應回傳 ValidationError：%v", err)
 	}
-	got, err := s.GetDraft(ctx, draft.ID)
+	got, err := s.GetDraft(ctx, alice, draft.ID)
 	if err != nil || got.SaveNo != 2 || got.SavedBy != "Alice" {
 		t.Fatalf("失敗的儲存不得改變草稿：%+v %v", got.DraftInfo, err)
 	}
 
-	detail, err := s.GetMachine(ctx, m.ID)
+	detail, err := s.GetMachine(ctx, alice, m.ID)
 	if err != nil || detail.Machine.OpenDrafts != 1 || len(detail.Drafts) != 1 || detail.Drafts[0].ID != draft.ID || len(detail.Revisions) != 0 {
 		t.Fatalf("機台草稿清單：%+v %v", detail, err)
 	}
-	list, err := s.ListMachines(ctx)
+	list, err := s.ListMachines(ctx, alice)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +201,7 @@ func TestDraftLifecycle(t *testing.T) {
 		t.Fatalf("稽核紀錄：%v", actions)
 	}
 
-	if _, err := s.GetDraft(ctx, "00000000-0000-0000-0000-000000000000"); !errors.Is(err, ErrNotFound) {
+	if _, err := s.GetDraft(ctx, alice, "00000000-0000-0000-0000-000000000000"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("不存在的草稿：%v", err)
 	}
 }
@@ -187,7 +210,7 @@ func TestDraftLifecycle(t *testing.T) {
 func TestConcurrentSave(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
-	u, _ := s.EnsureUser(ctx, unique("test|c-"), "C")
+	u, _ := testActor(s, "C", true)
 	m, err := s.CreateMachine(ctx, u, unique("並行-"), "M01")
 	if err != nil {
 		t.Fatal(err)

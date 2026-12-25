@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { admin, login } from "./auth";
 
 // 只在資料庫模式執行：infra/scripts/db.sh e2e
 test.skip(
@@ -8,6 +9,10 @@ test.skip(
 
 const button = (p: Page, name: string) =>
   p.getByRole("button", { name, exact: true });
+
+test.beforeEach(async ({ page: p }) => {
+  await login(p);
+});
 
 async function createDraft(p: Page, customer: string) {
   await p.goto("/");
@@ -152,6 +157,7 @@ async function plannedDraft(p: Page) {
     })
   ).json();
   await p.goto("/#draft=" + draft.id);
+  await p.reload();
   await expect(p.locator(".draft-badge")).toHaveText("擴充 · 第 1 次儲存");
 }
 
@@ -221,4 +227,93 @@ test("order freeze, install and activate one of two devices", async ({
   await expect(dialog.locator(".revisions")).toContainText(
     "第 1 版 · 下單基準 PO-E2E",
   );
+});
+
+test("expired session asks to sign in again and keeps unsaved work", async ({
+  page: p,
+}) => {
+  await createDraft(p, "E2E-relogin-" + Date.now());
+  await editVersion(p, "5.0.0");
+  // 模擬逾時：工作階段在伺服器端被刪除
+  await p.request.post("/api/logout", { headers: { "X-InfraLens": "1" } });
+  await button(p, "儲存草稿 *").click();
+  const dialog = p.locator("dialog[open]", { hasText: "登入已逾時" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("帳號").fill(admin.username);
+  await dialog.getByLabel("密碼").fill(admin.password);
+  await button(p, "重新登入").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(p.locator("dialog[open]")).toHaveCount(0);
+  await button(p, "儲存草稿 *").click();
+  await expect(p.locator(".draft-badge")).toHaveText("首次建置 · 第 2 次儲存");
+});
+
+test("admin grants a viewer who can only read the customer's drafts", async ({
+  page: p,
+  browser,
+}) => {
+  await createDraft(p, "E2E-roles-" + Date.now());
+  const draftURL = p.url();
+  const customer = (await p.locator("header .machine").innerText())
+    .split("/")[0]
+    .trim();
+  const viewer = {
+    username: "viewer-" + Date.now(),
+    password: "viewer password 1",
+  };
+
+  // 系統管理：建立帳號並授權為檢視者
+  await p.getByRole("button", { name: "系統管理" }).click();
+  let dialog = p.locator("dialog[open]");
+  await dialog.locator("[name=new-username]").fill(viewer.username);
+  await dialog.locator("[name=new-display-name]").fill("檢視者 E2E");
+  await dialog.locator("[name=new-password]").fill(viewer.password);
+  await button(p, "建立帳號").click();
+  await expect(dialog.locator(".admin-table")).toContainText(viewer.username);
+  await button(p, "客戶成員").click();
+  const customerId = await dialog
+    .locator("[name=customer] option", { hasText: customer })
+    .getAttribute("value");
+  await dialog.locator("[name=customer]").selectOption(customerId!);
+  await dialog.locator("[name=member-user]").selectOption({
+    label: "檢視者 E2E（" + viewer.username + "）",
+  });
+  await dialog.locator("[name=member-role]").selectOption("viewer");
+  await button(p, "加入").click();
+  await expect(dialog.locator(".admin-table")).toContainText(viewer.username);
+  await dialog.getByLabel("關閉").click();
+
+  // 檢視者：可開啟草稿，但不能儲存、下單或上線
+  const context = await browser.newContext();
+  const v = await context.newPage();
+  await v.goto("/");
+  await v.getByLabel("帳號").fill(viewer.username);
+  await v.getByLabel("密碼").fill("wrong password");
+  await v.getByRole("button", { name: "登入", exact: true }).click();
+  await expect(v.getByRole("alert")).toHaveText("帳號或密碼錯誤");
+  await login(v, viewer);
+  await v.goto(draftURL);
+  await v.reload();
+  await expect(v.locator(".draft-badge")).toContainText("唯讀");
+  await expect(button(v, "儲存草稿")).toHaveCount(0);
+  await expect(button(v, "下單")).toHaveCount(0);
+  await expect(button(v, "上線")).toHaveCount(0);
+  await button(v, "資料庫").click();
+  const list = v.locator("dialog[open]");
+  await expect(list.getByRole("button", { name: "登錄機台" })).toHaveCount(0);
+  await expect(list.locator(".machine-row")).toHaveCount(1);
+  await expect(list.locator(".machine-row")).toContainText("檢視者");
+  await list.getByLabel("關閉").click();
+  // 伺服器端同樣拒絕
+  const draftId = new URL(draftURL).hash.slice("#draft=".length);
+  const res = await v.request.put("/api/drafts/" + draftId, {
+    headers: { "X-InfraLens": "1" },
+    data: { saveNo: 1, doc: {} },
+  });
+  expect(res.status()).toBe(403);
+  await v.getByRole("button", { name: "登出" }).click();
+  await expect(
+    v.getByRole("button", { name: "登入", exact: true }),
+  ).toBeVisible();
+  await context.close();
 });

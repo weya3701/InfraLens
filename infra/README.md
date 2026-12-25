@@ -32,7 +32,7 @@ infra/scripts/db.sh test   # 煙霧測試：草稿儲存、上線、跨機台引
 | `migrate` | 套用 `postgres/migrations` 中尚未執行的 SQL |
 | `test` | 執行 `postgres/tests/smoke.sql`，全部在交易內執行後回滾 |
 | `gotest [參數]` | 重建 `infralens_test` 資料庫、套用 migration，再執行 `go test ./...`（含資料庫整合測試） |
-| `e2e [參數]` | 重建 `infralens_test` 資料庫後，以資料庫模式執行 Playwright（含 `tests/database.spec.ts`），需先 `make build` |
+| `e2e [參數]` | 重建 `infralens_test` 資料庫並建立測試管理員後，以資料庫模式執行 Playwright（含 `tests/database.spec.ts`），需先 `make build` |
 | `url` | 顯示服務用的 `DATABASE_URL` |
 | `backup` | 以 `pg_dump -Fc` 備份至 `infra/backups/` |
 | `restore <檔案>` | 以備份檔覆蓋資料庫，需輸入 yes 確認 |
@@ -82,8 +82,32 @@ DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disa
 ```
 
 - 也可用 `-database-url` 參數。啟動時以 `infralens_app` 連線，並比對 `infralens_meta.schema_migrations` 的最新版本與程式內嵌的 migration。資料庫落後時拒絕啟動並提示執行 `migrate`；服務不會自動升級資料表。
-- 尚未實作登入。操作者暫時記為啟動程式的本機使用者（`users.subject = local|<使用者名稱>`），程式仍只接受 loopback 位址。
+- 資料庫模式必須登入，詳見下方「登入與權限」。程式仍只接受 loopback 位址；開放其他電腦連線前須先加上 TLS。
 - SQL 與交易集中在 `internal/store`，`internal/model` 維持純驗證。寫入前會以 `model.Analyze` 驗證文件，並以資料表的客戶名稱與機台代號覆寫文件中的 `machine.customer`、`machine.id`。
+
+### 登入與權限
+
+第一次使用前，以資料庫連線字串建立管理員帳號（會提示輸入兩次密碼；腳本可改用環境變數 `INFRALENS_PASSWORD`）：
+
+```sh
+DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disable' ./bin/infralens -create-admin admin
+```
+
+登入後，管理員可從頂端盾牌圖示開啟「系統管理」建立帳號、停用帳號、重設密碼，並在「客戶成員」指派角色。
+
+| 角色 | 檢視與匯出 | 編輯草稿、匯入 | 下單凍版、上線 | 管理客戶、機台與成員 |
+| --- | --- | --- | --- | --- |
+| 檢視者 viewer | 可 | 否 | 否 | 否 |
+| 編輯者 editor | 可 | 可 | 否 | 否 |
+| 核准者 approver | 可 | 可 | 可 | 否 |
+| 系統管理員 | 可 | 可 | 可 | 可 |
+
+- 前三種角色依客戶授權（`memberships`），系統管理員可存取所有客戶。權限檢查在 `internal/store` 執行，介面只隱藏無權限的按鈕。
+- 不是成員的客戶，其機台、草稿與版本一律回傳 404，無法推知是否存在；是成員但角色不足回傳 403。
+- 密碼以 argon2id 雜湊保存，至少 10 個字元。登入失敗不區分帳號不存在、密碼錯誤或帳號停用；同一帳號連續失敗 5 次會鎖定 1 分鐘。
+- 工作階段以 HttpOnly、SameSite=Strict 的 Cookie 保存，資料庫只存權杖的 SHA-256。閒置 12 小時或登入滿 7 天後須重新登入。逾時時畫面會要求重新登入，未儲存的修改保留。
+- 停用帳號或重設密碼會立即登出該帳號的所有工作階段；使用者自行變更密碼時，只保留目前的登入。管理員不能停用自己或取消自己的管理員權限。
+- 登入、帳號與成員異動都寫入稽核紀錄。
 
 ### 介面
 
@@ -110,13 +134,20 @@ DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disa
 
 ### API
 
-所有寫入請求須帶 `X-InfraLens: 1` 標頭，主體上限 4 MiB。
+`/api/status` 與 `/api/login` 以外的端點都須登入（否則回傳 401）。所有寫入請求須帶 `X-InfraLens: 1` 標頭，主體上限 4 MiB。
 
 | 方法與路徑 | 說明 |
 | --- | --- |
 | `GET /api/status` | `{"database": true/false}`，離線模式也可呼叫 |
+| `POST /api/login` | `{"username","password"}` 登入並設定工作階段 Cookie；錯誤回傳 400，連續失敗回傳 429 |
+| `POST /api/logout` | 登出 |
+| `GET /api/me` | 目前登入的使用者；未登入回傳 401 |
+| `POST /api/me/password` | `{"current","next"}` 變更自己的密碼 |
+| `GET/POST /api/users`、`PATCH /api/users/{id}` | 管理員：列出、建立帳號；修改顯示名稱、管理員權限、停用或重設密碼 |
+| `GET /api/customers`、`GET /api/customers/{id}/members` | 管理員：客戶與成員清單 |
+| `PUT/DELETE /api/customers/{id}/members/{userId}` | 管理員：`{"role"}` 指派或移除成員 |
 | `GET /api/machines` | 機台清單，含線上版本與開啟中的草稿數 |
-| `POST /api/machines` | `{"customer","code"}` 建立機台，客戶不存在時一併建立；重複回傳 409 |
+| `POST /api/machines` | 管理員：`{"customer","code"}` 建立機台，客戶不存在時一併建立；重複回傳 409 |
 | `GET /api/machines/{id}` | 機台、開啟中的草稿與版本紀錄 |
 | `POST /api/machines/{id}/drafts` | `{"title","doc"?}` 建立草稿；未給 `doc` 時從線上版本複製，沒有線上版本則回傳 400 |
 | `GET /api/drafts/{id}` | 草稿最新一次儲存的內容與 `saveNo` |

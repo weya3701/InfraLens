@@ -9,18 +9,23 @@ import {
   type DraftInfo,
   type Machine,
   type Revision,
+  type User,
+  can,
+  roleTerms,
 } from "./db";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** Lists machines and drafts stored in PostgreSQL. */
 export function DatabaseDialog({
+  user,
   current,
   openDraftId,
   close,
   open,
   view,
 }: {
+  user?: User;
   current: Doc;
   openDraftId?: string;
   close: () => void;
@@ -65,43 +70,45 @@ export function DatabaseDialog({
   return (
     <Modal title="資料庫：機台與草稿" close={close}>
       <div className="scroll database">
-        <form
-          className="new-machine"
-          onSubmit={(e) => {
-            e.preventDefault();
-            run(async () => {
-              const m = await db.createMachine(customer.trim(), code.trim());
-              setMachines(await db.machines());
-              setDrafts([]);
-              setRevisions([]);
-              expand(m.id);
-            });
-          }}
-        >
-          <label>
-            客戶
-            <input
-              value={customer}
-              onChange={(e) => setCustomer(e.target.value)}
-              required
-              maxLength={200}
-            />
-          </label>
-          <label>
-            機台代號
-            <input
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              required
-              pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]{0,99}"
-              title="英數代號，可用 . - _"
-            />
-          </label>
-          <button className="outline" disabled={busy}>
-            <Plus />
-            登錄機台
-          </button>
-        </form>
+        {user?.admin && (
+          <form
+            className="new-machine"
+            onSubmit={(e) => {
+              e.preventDefault();
+              run(async () => {
+                const m = await db.createMachine(customer.trim(), code.trim());
+                setMachines(await db.machines());
+                setDrafts([]);
+                setRevisions([]);
+                expand(m.id);
+              });
+            }}
+          >
+            <label>
+              客戶
+              <input
+                value={customer}
+                onChange={(e) => setCustomer(e.target.value)}
+                required
+                maxLength={200}
+              />
+            </label>
+            <label>
+              機台代號
+              <input
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                required
+                pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]{0,99}"
+                title="英數代號，可用 . - _"
+              />
+            </label>
+            <button className="outline" disabled={busy}>
+              <Plus />
+              登錄機台
+            </button>
+          </form>
+        )}
         {error && (
           <p role="alert" className="db-error">
             {error}
@@ -110,7 +117,11 @@ export function DatabaseDialog({
         {machines === undefined ? (
           <p>讀取中…</p>
         ) : !machines.length ? (
-          <p>資料庫尚無機台，請先登錄。</p>
+          <p>
+            {user?.admin
+              ? "資料庫尚無機台，請先登錄。"
+              : "目前沒有可存取的機台，請聯絡系統管理員授權。"}
+          </p>
         ) : (
           <ul className="machines">
             {machines.map((m) => (
@@ -134,6 +145,8 @@ export function DatabaseDialog({
                       : "尚無線上版"}
                     {" · "}
                     {m.openDrafts} 份草稿
+                    {" · "}
+                    {roleTerms[m.role]}
                   </small>
                 </button>
                 {expanded === m.id && (
@@ -159,47 +172,49 @@ export function DatabaseDialog({
                       </div>
                     ))}
                     {!drafts.length && <small>尚無開啟中的草稿。</small>}
-                    <form
-                      className="new-draft"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const submitter = (e.nativeEvent as SubmitEvent)
-                          .submitter as HTMLButtonElement | null;
-                        const fromLive = submitter?.value === "live";
-                        run(async () =>
-                          open(
-                            await db.createDraft(
-                              m.id,
-                              title.trim(),
-                              fromLive ? undefined : current,
+                    {can(m.role, "editor") && (
+                      <form
+                        className="new-draft"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const submitter = (e.nativeEvent as SubmitEvent)
+                            .submitter as HTMLButtonElement | null;
+                          const fromLive = submitter?.value === "live";
+                          run(async () =>
+                            open(
+                              await db.createDraft(
+                                m.id,
+                                title.trim(),
+                                fromLive ? undefined : current,
+                              ),
                             ),
-                          ),
-                        );
-                      }}
-                    >
-                      <label className="grow">
-                        草稿名稱
-                        <input
-                          value={title}
-                          onChange={(e) => setTitle(e.target.value)}
-                          required
-                          maxLength={200}
-                        />
-                      </label>
-                      {m.liveRevisionId && (
-                        <button value="live" disabled={busy}>
-                          由線上版建立
-                        </button>
-                      )}
-                      <button
-                        value="current"
-                        className="primary"
-                        disabled={busy}
+                          );
+                        }}
                       >
-                        <FilePlus2 />
-                        以目前文件建立
-                      </button>
-                    </form>
+                        <label className="grow">
+                          草稿名稱
+                          <input
+                            value={title}
+                            onChange={(e) => setTitle(e.target.value)}
+                            required
+                            maxLength={200}
+                          />
+                        </label>
+                        {m.liveRevisionId && (
+                          <button value="live" disabled={busy}>
+                            由線上版建立
+                          </button>
+                        )}
+                        <button
+                          value="current"
+                          className="primary"
+                          disabled={busy}
+                        >
+                          <FilePlus2 />
+                          以目前文件建立
+                        </button>
+                      </form>
+                    )}
                     <small className="hint">
                       客戶與機台代號以資料庫為準，儲存時會覆寫文件中的值。
                     </small>

@@ -70,16 +70,6 @@ func (s *Store) checkSchema(ctx context.Context, want string) error {
 	return nil
 }
 
-// EnsureUser returns the users.id for subject, creating or renaming it.
-func (s *Store) EnsureUser(ctx context.Context, subject, name string) (string, error) {
-	var id string
-	err := s.pool.QueryRow(ctx, `
-INSERT INTO users (subject, display_name) VALUES ($1, $2)
-ON CONFLICT (subject) DO UPDATE SET display_name = EXCLUDED.display_name
-RETURNING id`, subject, name).Scan(&id)
-	return id, err
-}
-
 func audit(ctx context.Context, tx pgx.Tx, userID, machineID, action string, detail map[string]any) error {
 	if detail == nil {
 		detail = map[string]any{}

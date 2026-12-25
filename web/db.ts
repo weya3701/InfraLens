@@ -1,5 +1,41 @@
 import type { Doc, Issue, Report } from "./core";
 
+export type Role = "viewer" | "editor" | "approver" | "admin";
+export const roleTerms: Record<string, string> = {
+  viewer: "檢視者",
+  editor: "編輯者",
+  approver: "核准者",
+  admin: "系統管理員",
+};
+const roleRank: Record<string, number> = {
+  viewer: 1,
+  editor: 2,
+  approver: 3,
+  admin: 4,
+};
+/** Whether role grants at least the rights of need. */
+export const can = (role: string | undefined, need: Role) =>
+  (roleRank[role || ""] || 0) >= roleRank[need];
+export type User = {
+  id: string;
+  username: string;
+  displayName: string;
+  admin: boolean;
+};
+export type Account = User & { disabled: boolean; createdAt: string };
+export type Customer = {
+  id: string;
+  name: string;
+  machines: number;
+  members: number;
+};
+export type Member = {
+  userId: string;
+  username: string;
+  displayName: string;
+  role: Role;
+  disabled: boolean;
+};
 export type Machine = {
   id: string;
   customer: string;
@@ -7,6 +43,7 @@ export type Machine = {
   liveRevisionId: string | null;
   liveRevisionNo: number | null;
   openDrafts: number;
+  role: Role;
 };
 export type DraftInfo = {
   id: string;
@@ -24,6 +61,7 @@ export type Draft = DraftInfo & {
   code: string;
   schemaVersion: string;
   doc: Doc;
+  role: Role;
 };
 export type Revision = {
   id: string;
@@ -100,11 +138,63 @@ async function call<T>(method: string, path: string, body?: unknown) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
+  // An expired session asks the page to sign in again without losing work.
+  if (res.status === 401 && path !== "/api/login" && path !== "/api/me")
+    window.dispatchEvent(new Event(unauthorized));
   if (!res.ok) throw new ApiError(res.status, data);
   return data as T;
 }
 
+export const unauthorized = "infralens:unauthorized";
+
 export const db = {
+  /** The signed-in user, or undefined without a session. */
+  async me() {
+    try {
+      return (await call<{ user: User }>("GET", "/api/me")).user;
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) return undefined;
+      throw e;
+    }
+  },
+  login: async (username: string, password: string) =>
+    (await call<{ user: User }>("POST", "/api/login", { username, password }))
+      .user,
+  logout: () => call<{}>("POST", "/api/logout"),
+  changePassword: (current: string, next: string) =>
+    call<{}>("POST", "/api/me/password", { current, next }),
+  users: async () =>
+    (await call<{ users: Account[] }>("GET", "/api/users")).users,
+  createUser: (u: {
+    username: string;
+    displayName: string;
+    password: string;
+    admin: boolean;
+  }) => call<Account>("POST", "/api/users", u),
+  updateUser: (
+    id: string,
+    patch: {
+      displayName?: string;
+      admin?: boolean;
+      disabled?: boolean;
+      password?: string;
+    },
+  ) => call<Account>("PATCH", "/api/users/" + id, patch),
+  customers: async () =>
+    (await call<{ customers: Customer[] }>("GET", "/api/customers")).customers,
+  members: async (customerId: string) =>
+    (
+      await call<{ members: Member[] }>(
+        "GET",
+        "/api/customers/" + customerId + "/members",
+      )
+    ).members,
+  setMember: (customerId: string, userId: string, role: Role) =>
+    call<{}>("PUT", "/api/customers/" + customerId + "/members/" + userId, {
+      role,
+    }),
+  removeMember: (customerId: string, userId: string) =>
+    call<{}>("DELETE", "/api/customers/" + customerId + "/members/" + userId),
   async enabled() {
     try {
       return (await call<{ database: boolean }>("GET", "/api/status")).database;

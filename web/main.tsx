@@ -42,6 +42,9 @@ import {
   CloudUpload,
   PackageCheck,
   Rocket,
+  KeyRound,
+  LogOut,
+  Shield,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -68,6 +71,8 @@ import { type Edit, Modal, Editor, empty } from "./editor";
 import { diagram, exportImages } from "./diagram";
 import { DatabaseDialog } from "./database";
 import { ActivateDialog, OrderDialog } from "./lifecycle";
+import { LoginScreen, PasswordDialog, ReloginDialog } from "./auth";
+import { AdminDialog } from "./admin";
 import {
   ApiError,
   db,
@@ -78,6 +83,10 @@ import {
   type Draft,
   type Remote,
   type Revision,
+  type User,
+  can,
+  roleTerms,
+  unauthorized,
 } from "./db";
 import "./styles.css";
 
@@ -305,10 +314,13 @@ function App({
   initial,
   database,
   initialRemote,
+  user,
 }: {
   initial: Result;
   database: boolean;
   initialRemote?: Remote;
+  /** The signed-in user in database mode. */
+  user?: User;
 }) {
   const [data, setData] = useState(initial),
     [sel, select] = useState(
@@ -337,6 +349,18 @@ function App({
       machineId: string;
     }>();
   lifecycle.strict = !!remote;
+  const [me, setMe] = useState(user),
+    [relogin, askLogin] = useState(false),
+    [admin, showAdmin] = useState(false),
+    [password, showPassword] = useState(false);
+  useEffect(() => {
+    const ask = () => askLogin(true);
+    window.addEventListener(unauthorized, ask);
+    return () => window.removeEventListener(unauthorized, ask);
+  }, []);
+  // Rights on the bound draft's customer; offline editing has no limits.
+  const canEdit = !remote || can(remote.role, "editor"),
+    canApprove = !!remote && can(remote.role, "approver");
   const [expanded, expand] = useState<string[]>(["devices", "services"]);
   const file = useRef<HTMLInputElement>(null);
   const { doc: d, report: p } = data,
@@ -430,7 +454,9 @@ function App({
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && e.body.current)
         setConflict(e.body.current);
-      else fail(e instanceof Error ? e.message : String(e));
+      // 401 opens the sign-in dialog instead of an error.
+      else if (!(e instanceof ApiError && e.status === 401))
+        fail(e instanceof Error ? e.message : String(e));
       return false;
     } finally {
       wait(false);
@@ -634,6 +660,7 @@ function App({
               >
                 <Database />
                 {remote.title} · 第 {remote.saveNo} 次儲存
+                {!canEdit && " · 唯讀"}
               </span>
             )}
           </>
@@ -671,7 +698,7 @@ function App({
         )}
         {!closed && (
           <>
-            {remote && (
+            {remote && canEdit && (
               <button
                 className="primary"
                 disabled={!!pending.length || loading}
@@ -713,6 +740,47 @@ function App({
               <X />
             </button>
           </>
+        )}
+        {me && (
+          <div className="user-menu">
+            <span
+              className="user-name"
+              title={
+                me.username +
+                (me.admin ? " · 系統管理員" : "") +
+                (remote ? " · 此客戶：" + roleTerms[remote.role] : "")
+              }
+            >
+              {me.displayName}
+            </span>
+            {me.admin && (
+              <button
+                aria-label="系統管理"
+                title="系統管理"
+                onClick={() => showAdmin(true)}
+              >
+                <Shield />
+              </button>
+            )}
+            <button
+              aria-label="變更密碼"
+              title="變更密碼"
+              onClick={() => showPassword(true)}
+            >
+              <KeyRound />
+            </button>
+            <button
+              aria-label="登出"
+              title="登出"
+              onClick={() =>
+                proceed(() => {
+                  db.logout().finally(() => location.reload());
+                })
+              }
+            >
+              <LogOut />
+            </button>
+          </div>
         )}
       </header>
       {closed ? (
@@ -760,7 +828,7 @@ function App({
               </div>
             )}
             <div className="grow" />
-            {remote && (
+            {remote && canApprove && (
               <div className="lifecycle-actions">
                 <button
                   disabled={!!pending.length || loading}
@@ -1098,8 +1166,11 @@ function App({
           save={apply}
         />
       )}
+      {admin && me && <AdminDialog me={me} close={() => showAdmin(false)} />}
+      {password && <PasswordDialog close={() => showPassword(false)} />}
       {browsing && (
         <DatabaseDialog
+          user={me}
           current={d}
           openDraftId={remote?.id}
           close={() => browse(false)}
@@ -1248,23 +1319,48 @@ function App({
         </Modal>
       )}
       {loading && <div className="busy">讀取中…</div>}
+      {relogin && me && (
+        <ReloginDialog
+          user={me}
+          onLogin={(u) => {
+            if (u.id !== me.id) {
+              // A different account: start over with its rights.
+              location.reload();
+              return;
+            }
+            setMe(u);
+            askLogin(false);
+          }}
+        />
+      )}
     </>
   );
 }
 const root = document.getElementById("root")!;
+const reactRoot = createRoot(root);
 async function start() {
   Object.assign(schema, await (await fetch("/schema")).json());
   const database = await db.enabled();
+  let user: User | undefined;
+  if (database) {
+    user = await db.me();
+    if (!user) {
+      reactRoot.render(<LoginScreen onLogin={() => start()} />);
+      return;
+    }
+  }
   const id = database ? draftFromHash() : "";
   if (id) {
     try {
       const draft = await db.draft(id);
       const initial = await request("/analyze", JSON.stringify(draft.doc));
-      createRoot(root).render(
+      reactRoot.render(
         <App
+          key={user?.id}
           initial={initial}
           database={database}
           initialRemote={remoteOf(draft)}
+          user={user}
         />,
       );
       return;
@@ -1273,6 +1369,8 @@ async function start() {
     }
   }
   const initial = await request("/open", await (await fetch("/sample")).text());
-  createRoot(root).render(<App initial={initial} database={database} />);
+  reactRoot.render(
+    <App key={user?.id} initial={initial} database={database} user={user} />,
+  );
 }
 start().catch((e) => (root.textContent = "載入失敗 " + e));

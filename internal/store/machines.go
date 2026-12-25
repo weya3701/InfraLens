@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -15,6 +16,8 @@ type Machine struct {
 	LiveRevisionNo *int       `json:"liveRevisionNo"`
 	OpenDrafts     int        `json:"openDrafts"`
 	ArchivedAt     *time.Time `json:"archivedAt,omitempty"`
+	// Role is the signed-in user's role on this machine's customer.
+	Role string `json:"role"`
 }
 
 type DraftInfo struct {
@@ -37,23 +40,35 @@ FROM machines m
 JOIN customers c ON c.id = m.customer_id
 LEFT JOIN revisions r ON r.id = m.live_revision_id`
 
-func scanMachine(row pgx.Row) (Machine, error) {
+func scanMachine(row pgx.Row, extra ...any) (Machine, error) {
 	var m Machine
-	err := row.Scan(&m.ID, &m.Customer, &m.Code, &m.LiveRevisionID, &m.LiveRevisionNo, &m.OpenDrafts, &m.ArchivedAt)
+	err := row.Scan(append([]any{&m.ID, &m.Customer, &m.Code, &m.LiveRevisionID, &m.LiveRevisionNo, &m.OpenDrafts, &m.ArchivedAt}, extra...)...)
 	return m, err
 }
 
-func (s *Store) ListMachines(ctx context.Context) ([]Machine, error) {
-	rows, err := s.pool.Query(ctx, machineColumns+` WHERE m.archived_at IS NULL ORDER BY c.name, m.code`)
+// ListMachines lists the machines of customers the actor is a member of
+// (every machine for admins).
+func (s *Store) ListMachines(ctx context.Context, actor Actor) ([]Machine, error) {
+	query := strings.Replace(machineColumns, "\nFROM machines m", ", ms.role\nFROM machines m", 1) + `
+LEFT JOIN memberships ms ON ms.customer_id = m.customer_id AND ms.user_id = $1
+WHERE m.archived_at IS NULL AND ($2 OR ms.role IS NOT NULL)
+ORDER BY c.name, m.code`
+	rows, err := s.pool.Query(ctx, query, actor.ID, actor.Admin)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []Machine{}
 	for rows.Next() {
-		m, err := scanMachine(rows)
+		var role *string
+		m, err := scanMachine(rows, &role)
 		if err != nil {
 			return nil, err
+		}
+		if actor.Admin {
+			m.Role = RoleAdmin
+		} else if role != nil {
+			m.Role = *role
 		}
 		out = append(out, m)
 	}
@@ -67,11 +82,16 @@ type MachineDetail struct {
 	Revisions []Revision  `json:"revisions"`
 }
 
-func (s *Store) GetMachine(ctx context.Context, id string) (MachineDetail, error) {
+func (s *Store) GetMachine(ctx context.Context, actor Actor, id string) (MachineDetail, error) {
+	role, err := roleFor(ctx, s.pool, actor, id)
+	if err != nil {
+		return MachineDetail{}, err
+	}
 	m, err := scanMachine(s.pool.QueryRow(ctx, machineColumns+` WHERE m.id = $1`, id))
 	if err != nil {
 		return MachineDetail{}, notFound(err)
 	}
+	m.Role = role
 	rows, err := s.pool.Query(ctx, draftInfoColumns+` WHERE d.machine_id = $1 AND d.closed_at IS NULL ORDER BY d.created_at`, id)
 	if err != nil {
 		return MachineDetail{}, err
@@ -96,7 +116,11 @@ func (s *Store) GetMachine(ctx context.Context, id string) (MachineDetail, error
 }
 
 // CreateMachine registers a machine, creating its customer when needed.
-func (s *Store) CreateMachine(ctx context.Context, userID, customer, code string) (Machine, error) {
+// Only admins manage customers and machines.
+func (s *Store) CreateMachine(ctx context.Context, actor Actor, customer, code string) (Machine, error) {
+	if err := requireAdmin(&actor); err != nil {
+		return Machine{}, err
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Machine{}, err
@@ -117,12 +141,13 @@ RETURNING id`, customer).Scan(&customerID)
 	} else if err != nil {
 		return Machine{}, err
 	}
-	if err := audit(ctx, tx, userID, machineID, "machine.create", map[string]any{"customer": customer, "code": code}); err != nil {
+	if err := audit(ctx, tx, actor.ID, machineID, "machine.create", map[string]any{"customer": customer, "code": code}); err != nil {
 		return Machine{}, err
 	}
 	m, err := scanMachine(tx.QueryRow(ctx, machineColumns+` WHERE m.id = $1`, machineID))
 	if err != nil {
 		return Machine{}, err
 	}
+	m.Role = RoleAdmin
 	return m, tx.Commit(ctx)
 }

@@ -744,3 +744,106 @@ table.changes td {
   margin-right: 8px;
   border-right: 1px solid var(--line);
 }
+
+/* 登入與帳號 */
+.login {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.login-card {
+  width: min(380px, 100%);
+  display: grid;
+  gap: 12px;
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: white;
+  box-shadow: 0 20px 60px #11223a1f;
+}
+.login-card p {
+  margin: 0;
+  color: var(--faint);
+}
+.login-form {
+  display: grid;
+  gap: 10px;
+}
+.user-menu {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.user-name {
+  font-size: 13px;
+  color: var(--faint);
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-right: 4px;
+}
+.admin {
+  display: grid;
+  gap: 12px;
+}
+.admin-tabs {
+  justify-self: start;
+}
+.admin-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+}
+.admin-form label {
+  flex: 1 1 140px;
+}
+.admin-form label.inline {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.admin-table th,
+.admin-table td {
+  text-align: left;
+  padding: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.admin-table tr.muted {
+  color: var(--faint);
+}
+.admin-table small {
+  color: var(--faint);
+}
+.row-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+.row-actions form {
+  display: inline-flex;
+  gap: 4px;
+}
+.row-actions input {
+  width: 140px;
+}
+.login-card .brand {
+  border: 0;
+  padding: 0;
+}
+.row-actions button {
+  display: inline-flex;
+  padding: 4px 8px;
+  font-size: 12px;
+  margin-left: 2px;
+}

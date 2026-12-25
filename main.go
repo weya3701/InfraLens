@@ -15,7 +15,6 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"os/user"
 	"path"
 	"runtime"
 	"strings"
@@ -125,14 +124,17 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:0", "IPv4 loopback address")
 	headless := flag.Bool("no-open", false, "do not open browser")
 	databaseURL := flag.String("database-url", os.Getenv("DATABASE_URL"), "PostgreSQL URL for infralens_app (default $DATABASE_URL); empty keeps offline mode")
+	createAdmin := flag.String("create-admin", "", "create an admin account with this username, then exit (password from $INFRALENS_PASSWORD or prompt)")
 	flag.Parse()
+	if *createAdmin != "" {
+		if err := runCreateAdmin(*databaseURL, *createAdmin); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	var api *dbAPI
 	if *databaseURL != "" {
-		name := "local"
-		if u, err := user.Current(); err == nil && u.Username != "" {
-			name = u.Username
-		}
-		a, st, err := openDatabase(*databaseURL, latestMigration(), "local|"+name, name)
+		a, st, err := openDatabase(*databaseURL, latestMigration())
 		if err != nil {
 			log.Fatal(err)
 		}

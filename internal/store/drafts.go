@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 
@@ -15,6 +16,8 @@ type Draft struct {
 	Code          string          `json:"code"`
 	SchemaVersion string          `json:"schemaVersion"`
 	Document      json.RawMessage `json:"doc"`
+	// Role is the signed-in user's role on the draft's customer.
+	Role string `json:"role"`
 }
 
 // ConflictError means the draft was saved by someone else after the caller
@@ -63,13 +66,23 @@ func getDraft(ctx context.Context, q interface {
 	return d, err
 }
 
-func (s *Store) GetDraft(ctx context.Context, id string) (Draft, error) {
-	return getDraft(ctx, s.pool, id)
+func (s *Store) GetDraft(ctx context.Context, actor Actor, id string) (Draft, error) {
+	role, err := requireDraft(ctx, s.pool, actor, id, RoleViewer)
+	if err != nil {
+		return Draft{}, err
+	}
+	d, err := getDraft(ctx, s.pool, id)
+	d.Role = role
+	return d, err
 }
 
 // CreateDraft opens a draft on a machine. Without doc it starts from the live
 // revision; the draft records that revision as its base for later merging.
-func (s *Store) CreateDraft(ctx context.Context, userID, machineID, title string, doc []byte) (Draft, error) {
+func (s *Store) CreateDraft(ctx context.Context, actor Actor, machineID, title string, doc []byte) (Draft, error) {
+	if _, err := require(ctx, s.pool, actor, machineID, RoleEditor); err != nil {
+		return Draft{}, err
+	}
+	userID := actor.ID
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Draft{}, err
@@ -122,19 +135,28 @@ VALUES ($1, 1, $2, $3::jsonb, $4)`, draftID, version, string(body), userID)
 	if err := tx.Commit(ctx); err != nil {
 		return Draft{}, err
 	}
-	return s.GetDraft(ctx, draftID)
+	return s.GetDraft(ctx, actor, draftID)
 }
 
 // SaveDraft stores a new save when expectedSaveNo is still the latest one.
 // Otherwise it returns *ConflictError and writes nothing.
-func (s *Store) SaveDraft(ctx context.Context, userID, draftID string, expectedSaveNo int, doc []byte) (Draft, error) {
+func (s *Store) SaveDraft(ctx context.Context, actor Actor, draftID string, expectedSaveNo int, doc []byte) (Draft, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Draft{}, err
 	}
 	defer tx.Rollback(ctx)
+	role, err := requireDraft(ctx, tx, actor, draftID, RoleEditor)
+	if err != nil {
+		return Draft{}, err
+	}
+	userID := actor.ID
 	cur, err := lockDraft(ctx, tx, draftID, expectedSaveNo)
 	if err != nil {
+		var conflict *ConflictError
+		if errors.As(err, &conflict) {
+			conflict.Current.Role = role
+		}
 		return Draft{}, err
 	}
 	parsed, err := decode(doc)
@@ -155,6 +177,7 @@ func (s *Store) SaveDraft(ctx context.Context, userID, draftID string, expectedS
 	if err != nil {
 		return Draft{}, err
 	}
+	d.Role = role
 	return d, tx.Commit(ctx)
 }
 

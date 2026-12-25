@@ -197,10 +197,18 @@ cmd_gotest() {
 cmd_e2e() {
   require_docker; load_env
   prepare_test_db
+  local password; password="$(random_secret)"
+  log "建立測試管理員 e2e-admin"
+  (
+    cd "$INFRA_DIR/.."
+    [[ -x bin/infralens ]] || die "找不到 bin/infralens，請先 make build"
+    INFRALENS_PASSWORD="$password" ./bin/infralens -database-url "$(test_db_url)" -create-admin e2e-admin >/dev/null
+  )
   log "執行 Playwright"
   (
     cd "$INFRA_DIR/.."
-    INFRALENS_E2E_DATABASE_URL="$(test_db_url)" npx playwright test "$@"
+    INFRALENS_E2E_DATABASE_URL="$(test_db_url)" INFRALENS_E2E_USER=e2e-admin INFRALENS_E2E_PASSWORD="$password" \
+      npx playwright test "$@"
   )
 }
 

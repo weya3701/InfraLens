@@ -1,11 +1,13 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { unzipSync } from "fflate";
+import { databaseMode, login } from "./auth";
 const button = (p: Page, name: string) =>
   p.getByRole("button", { name, exact: true });
 const apply = (p: Page) => button(p, "套用變更").click();
 test.beforeEach(async ({ page: p }) => {
-  await p.goto("/");
+  if (databaseMode) await login(p);
+  else await p.goto("/");
   await expect(p.locator(".paper")).toContainText("Inference 2.3.1");
 });
 test("overview, wiring, policy, sequence and all seven uncropped exports", async ({

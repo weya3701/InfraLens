@@ -92,12 +92,15 @@ func listRevisions(ctx context.Context, q interface {
 }
 
 // GetRevision returns a frozen revision after verifying its checksum.
-func (s *Store) GetRevision(ctx context.Context, id string) (Revision, error) {
+func (s *Store) GetRevision(ctx context.Context, actor Actor, id string) (Revision, error) {
 	var raw, sum []byte
 	query := strings.Replace(revisionColumns, "\nFROM revisions r", ", r.document, r.sha256\nFROM revisions r", 1)
 	r, err := scanRevision(s.pool.QueryRow(ctx, query+` WHERE r.id = $1`, id), &raw, &sum)
 	if err != nil {
 		return Revision{}, notFound(err)
+	}
+	if _, err := require(ctx, s.pool, actor, r.MachineID, RoleViewer); err != nil {
+		return Revision{}, err
 	}
 	got, err := checksum(raw)
 	if err != nil || !bytes.Equal(got, sum) {
@@ -170,12 +173,17 @@ type OrderResult struct {
 // Order freezes an order baseline from the draft: the selected racks and
 // devices become "ordered", an immutable order revision is written and the
 // draft gets a new save. With dryRun it only reports the checks.
-func (s *Store) Order(ctx context.Context, userID, draftID string, saveNo int, orderRef string, items []string, dryRun bool) (OrderResult, error) {
+func (s *Store) Order(ctx context.Context, actor Actor, draftID string, saveNo int, orderRef string, items []string, dryRun bool) (OrderResult, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return OrderResult{}, err
 	}
 	defer tx.Rollback(ctx)
+	role, err := requireDraft(ctx, tx, actor, draftID, RoleApprover)
+	if err != nil {
+		return OrderResult{}, err
+	}
+	userID := actor.ID
 	st, _, err := lockForLifecycle(ctx, tx, draftID, saveNo)
 	if err != nil {
 		return OrderResult{}, err
@@ -212,6 +220,7 @@ func (s *Store) Order(ctx context.Context, userID, draftID string, saveNo int, o
 	if err != nil {
 		return OrderResult{}, err
 	}
+	d.Role = role
 	rev, err := scanRevision(tx.QueryRow(ctx, revisionColumns+` WHERE r.id = $1`, revID))
 	if err != nil {
 		return OrderResult{}, err
@@ -278,12 +287,17 @@ ORDER BY r.revision_no DESC LIMIT 1`, st.machineID, id).Scan(&revID, &raw)
 // based on the current live revision, runs every check, marks the batch live,
 // writes the revision, its items and the verification, switches the machine's
 // live revision, closes the draft and records the audit entry.
-func (s *Store) Activate(ctx context.Context, userID, draftID string, in ActivationInput) (ActivationResult, error) {
+func (s *Store) Activate(ctx context.Context, actor Actor, draftID string, in ActivationInput) (ActivationResult, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return ActivationResult{}, err
 	}
 	defer tx.Rollback(ctx)
+	role, err := requireDraft(ctx, tx, actor, draftID, RoleApprover)
+	if err != nil {
+		return ActivationResult{}, err
+	}
+	userID := actor.ID
 	st, live, err := lockForLifecycle(ctx, tx, draftID, in.SaveNo)
 	if err != nil {
 		return ActivationResult{}, err
@@ -346,6 +360,7 @@ VALUES ($1, $2, $3, $4, $5)`, revID, live, in.VerifiedBy, at, in.Evidence); err 
 	if err != nil {
 		return ActivationResult{}, err
 	}
+	m.Role = role
 	if err := tx.Commit(ctx); err != nil {
 		return ActivationResult{}, err
 	}

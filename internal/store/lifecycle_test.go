@@ -30,7 +30,7 @@ func planJSON(t *testing.T) []byte {
 }
 
 // edit applies fn to the draft's document and saves it.
-func edit(t *testing.T, s *Store, user string, d Draft, fn func(items map[string]map[string]any)) Draft {
+func edit(t *testing.T, s *Store, user Actor, d Draft, fn func(items map[string]map[string]any)) Draft {
 	t.Helper()
 	var doc map[string]any
 	if err := json.Unmarshal(d.Document, &doc); err != nil {
@@ -69,7 +69,7 @@ func verify(saveNo int, items ...string) ActivationInput {
 func TestOrderAndBatchedActivation(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
-	u, _ := s.EnsureUser(ctx, unique("test|ops-"), "Ops")
+	u, _ := testActor(s, "Ops", true)
 	m, err := s.CreateMachine(ctx, u, unique("分批-"), "M01")
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +136,7 @@ func TestOrderAndBatchedActivation(t *testing.T) {
 		t.Fatalf("未通過檢查不得上線：%v", err)
 	}
 	// 上線失敗不改變任何狀態
-	detail, _ := s.GetMachine(ctx, m.ID)
+	detail, _ := s.GetMachine(ctx, u, m.ID)
 	if detail.Machine.LiveRevisionID != nil || detail.Machine.OpenDrafts != 1 || len(detail.Revisions) != 1 {
 		t.Fatalf("失敗的上線不得留下資料：%+v", detail)
 	}
@@ -148,13 +148,13 @@ func TestOrderAndBatchedActivation(t *testing.T) {
 	if first.Revision.No != 2 || first.Revision.Kind != "live" || first.Revision.Activation == nil || *first.Machine.LiveRevisionID != first.Revision.ID {
 		t.Fatalf("第一批上線：%+v %+v", first.Revision, first.Machine)
 	}
-	if _, err := s.GetDraft(ctx, d.ID); err != nil {
+	if _, err := s.GetDraft(ctx, u, d.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SaveDraft(ctx, u, d.ID, d.SaveNo, d.Document); !errors.Is(err, ErrClosed) {
 		t.Fatalf("上線後草稿應關閉：%v", err)
 	}
-	rev2, err := s.GetRevision(ctx, first.Revision.ID)
+	rev2, err := s.GetRevision(ctx, u, first.Revision.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestOrderAndBatchedActivation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rev3, err := s.GetRevision(ctx, second.Revision.ID)
+	rev3, err := s.GetRevision(ctx, u, second.Revision.ID)
 	if err != nil || second.Revision.No != 3 || *second.Revision.BaseRevisionID != first.Revision.ID {
 		t.Fatalf("第二批上線：%+v %v", second.Revision, err)
 	}
@@ -193,7 +193,7 @@ func TestOrderAndBatchedActivation(t *testing.T) {
 	}
 	// 前一版與下單基準仍可讀取且校驗碼相符
 	for _, id := range []string{ordered.Revision.ID, first.Revision.ID} {
-		if _, err := s.GetRevision(ctx, id); err != nil {
+		if _, err := s.GetRevision(ctx, u, id); err != nil {
 			t.Fatalf("凍結版本 %s：%v", id, err)
 		}
 	}
@@ -224,7 +224,7 @@ func TestOrderAndBatchedActivation(t *testing.T) {
 func TestConcurrentActivation(t *testing.T) {
 	s := open(t)
 	ctx := context.Background()
-	u, _ := s.EnsureUser(ctx, unique("test|c-"), "C")
+	u, _ := testActor(s, "C", true)
 	m, _ := s.CreateMachine(ctx, u, unique("同時上線-"), "M01")
 	a, err := s.CreateDraft(ctx, u, m.ID, "A", sampleJSON(t)) // 全部已上線的現況檔
 	if err != nil {
@@ -265,7 +265,7 @@ func TestChecksumMismatch(t *testing.T) {
 	if string(x) != string(y) {
 		t.Fatal("canonical checksum must ignore key order and spacing")
 	}
-	if _, err := s.GetRevision(context.Background(), "00000000-0000-0000-0000-000000000000"); !errors.Is(err, ErrNotFound) {
+	if _, err := s.GetRevision(context.Background(), Actor{}, "00000000-0000-0000-0000-000000000000"); !errors.Is(err, ErrNotFound) {
 		t.Fatal(err)
 	}
 }
