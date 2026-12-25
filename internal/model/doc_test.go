@@ -458,3 +458,70 @@ func TestDeviceLabelMigration(t *testing.T) {
 		t.Fatal("mixed 4.1/device label format accepted")
 	}
 }
+
+func TestCustomDeviceKinds(t *testing.T) {
+	d := sample(t)
+	// 未定義的類別會被拒絕
+	Item(d, "sw")["kind"] = "storage"
+	if p := Analyze(d); !p.Invalid() {
+		t.Fatal("undefined kind accepted", p)
+	}
+	// 以基礎類型決定行為：storage 視為主機，會提醒補規格
+	d["deviceKinds"] = []any{Row{"id": "storage", "name": "儲存設備", "base": "server"}}
+	p := Analyze(d)
+	if p.Invalid() || Base(d, "storage") != "server" {
+		t.Fatal(p)
+	}
+	specs := 0
+	for _, i := range p.Issues {
+		if i.ID == "sw" && i.Code == "V03" && i.Warning {
+			specs++
+		}
+	}
+	if specs != 4 {
+		t.Fatal("custom server kind should get spec reminders", p)
+	}
+	// 基礎類型為防火牆的自訂類別可作為防火牆規則的防火牆
+	d["deviceKinds"] = []any{Row{"id": "storage", "name": "儲存設備", "base": "server"}, Row{"id": "waf", "name": "WAF", "base": "firewall"}}
+	Item(d, "fw")["kind"] = "waf"
+	if p := Analyze(d); p.Invalid() {
+		t.Fatal("custom firewall kind should host rules", p)
+	}
+	d["deviceKinds"].([]any)[1].(Row)["base"] = "switch"
+	if p := Analyze(d); !has(p, "V07") {
+		t.Fatal("rules need a firewall-based kind", p)
+	}
+	// 類別識別碼不可與內建類別重複，欄位須完整
+	for _, bad := range []Row{
+		{"id": "server", "name": "x", "base": "server"},
+		{"id": "x", "name": "x", "base": "router"},
+		{"id": "x", "name": "", "base": "server"},
+		{"id": "x", "name": "x", "base": "server", "extra": 1},
+	} {
+		d := sample(t)
+		d["deviceKinds"] = []any{bad}
+		if p := Analyze(d); !p.Invalid() {
+			t.Fatal("bad kind accepted", bad, p)
+		}
+	}
+	// 類別有獨立命名空間：與物件 ID 相同也可以
+	d = sample(t)
+	d["deviceKinds"] = []any{Row{"id": "h", "name": "同名", "base": "switch"}}
+	if p := Analyze(d); p.Invalid() {
+		t.Fatal("kind IDs should not collide with object IDs", p)
+	}
+	// 4.4 文件只需更新版本號；Legacy 仍只標記 4.4 以前的格式
+	d = sample(t)
+	d["schemaVersion"] = "4.4"
+	if Legacy(d) {
+		t.Fatal("4.4 is not legacy")
+	}
+	b, _ := yaml.Marshal(d)
+	if got, _, err := Decode(b); err != nil || got["schemaVersion"] != SchemaVersion || Analyze(got).Invalid() {
+		t.Fatal("4.4 → 4.5", err)
+	}
+	d["schemaVersion"] = "4.3"
+	if !Legacy(d) {
+		t.Fatal("4.3 is legacy")
+	}
+}

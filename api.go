@@ -531,6 +531,34 @@ func (a *dbAPI) handler() http.Handler {
 		}
 		writeJSON(w, 200, map[string]any{})
 	}))
+	// --- 自訂設備類別 ---
+	mux.HandleFunc("GET /api/device-kinds", a.auth(func(w http.ResponseWriter, r *http.Request, actor store.Actor) {
+		kinds, err := a.store.ListDeviceKinds(r.Context(), actor)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"kinds": kinds})
+	}))
+	mux.HandleFunc("PUT /api/device-kinds/{id}", a.auth(func(w http.ResponseWriter, r *http.Request, actor store.Actor) {
+		var req struct{ Name, Base string }
+		if !readJSON(w, r, &req) {
+			return
+		}
+		k, err := a.store.PutDeviceKind(r.Context(), actor, store.DeviceKind{ID: r.PathValue("id"), Name: req.Name, Base: req.Base})
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, 200, k)
+	}))
+	mux.HandleFunc("DELETE /api/device-kinds/{id}", a.auth(func(w http.ResponseWriter, r *http.Request, actor store.Actor) {
+		if err := a.store.DeleteDeviceKind(r.Context(), actor, r.PathValue("id")); err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{})
+	}))
 	mux.HandleFunc("GET /api/revisions/{id}", a.authID(func(w http.ResponseWriter, r *http.Request, actor store.Actor, id string) {
 		rev, err := a.store.GetRevision(r.Context(), actor, id)
 		if err != nil {

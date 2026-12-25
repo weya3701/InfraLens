@@ -146,7 +146,7 @@ test("deployment labels list resources; emptying one keeps requirements", async 
   const pending = p.waitForEvent("download");
   await p.getByText("儲存 YAML", { exact: false }).click();
   const saved = readFileSync(await (await pending).path()).toString();
-  expect(saved).toContain('schemaVersion: "4.4"');
+  expect(saved).toContain('schemaVersion: "4.5"');
   expect(saved).toContain("artifactIds");
   await button(p, "確認已保存").click();
   await p.locator("input[type=file]").setInputFiles({
@@ -225,7 +225,7 @@ test("devices carry deployment labels that their installations choose from", asy
   const pending = p.waitForEvent("download");
   await p.getByText("儲存 YAML", { exact: false }).click();
   const saved = readFileSync(await (await pending).path());
-  expect(saved.toString()).toContain("4.4");
+  expect(saved.toString()).toContain('schemaVersion: "4.5"');
   await button(p, "確認已保存").click();
   await p.locator("input[type=file]").setInputFiles({
     name: "devices.yaml",

@@ -29,6 +29,8 @@ import {
   topology,
   download,
   stem,
+  kindBase,
+  kindName,
 } from "./core";
 
 const ink = "#142b48",
@@ -330,8 +332,10 @@ export function diagram(data: Result, v: string, opts: Options = {}) {
   function grid(a: Card[], n = 2) {
     for (let i = 0; i < a.length; i += n) row(a.slice(i, i + n), n);
   }
+  const kind = (a: Row) => kindName(d, a.kind),
+    base = (a: Row) => kindBase(d, a.kind);
   function spec(h: Row) {
-    if (h.kind !== "server") return join(terms[h.kind], h.model, h.serial);
+    if (base(h) !== "server") return join(kind(h), h.model, h.serial);
     return join(
       h.os || "OS 待確認",
       h.cpuCores ? h.cpuCores + " 核心" : "CPU 待確認",
@@ -347,7 +351,7 @@ export function diagram(data: Result, v: string, opts: Options = {}) {
       a.id,
       a.name,
       [
-        full ? spec(a) : join(terms[a.kind], a.os),
+        full ? spec(a) : join(kind(a), a.os),
         a.rackId
           ? r[a.rackId].name +
             "  /  U" +
@@ -357,8 +361,8 @@ export function diagram(data: Result, v: string, opts: Options = {}) {
         full ? team(a) : "",
         reservedLabel(a),
       ],
-      colors[a.kind],
-      icons[a.kind],
+      colors[base(a)] || blue,
+      icons[base(a)] || Server,
       !!a.status && a.status !== "live",
     );
   const host = (port: string) => r[r[port].deviceId];
@@ -477,8 +481,8 @@ export function diagram(data: Result, v: string, opts: Options = {}) {
       if (common && new Set(links.flatMap((a) => a.ids)).size === 3) {
         links.sort(
           (a, b) =>
-            Number(r[b.ids.find((z) => z !== common)!].kind === "firewall") -
-            Number(r[a.ids.find((z) => z !== common)!].kind === "firewall"),
+            Number(base(r[b.ids.find((z) => z !== common)!]) === "firewall") -
+            Number(base(r[a.ids.find((z) => z !== common)!]) === "firewall"),
         );
         const ids = [
           links[0].ids.find((z) => z !== common)!,
@@ -589,12 +593,12 @@ export function diagram(data: Result, v: string, opts: Options = {}) {
         label(id),
         [
           join(
-            terms[host(id).kind],
+            kind(host(id)),
             r[id].speedMbps ? r[id].speedMbps + " Mbps" : "",
           ),
           ...info(id),
         ],
-        colors[host(id).kind],
+        colors[base(host(id))] || blue,
         Cable,
       );
     const used = new Set<string>();

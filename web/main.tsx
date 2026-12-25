@@ -68,6 +68,8 @@ import {
   progress,
   catalogGroups,
   withResources,
+  withKinds,
+  kindName,
 } from "./core";
 import { type Edit, Modal, Editor, empty } from "./editor";
 import { diagram, exportImages } from "./diagram";
@@ -80,6 +82,7 @@ import {
   db,
   draftFromHash,
   loadCatalog,
+  loadDeviceKinds,
   remoteOf,
   setDraftHash,
   when,
@@ -500,7 +503,7 @@ function App({
               resourceLabelIds: [...(a.resourceLabelIds || []), value!.id],
             },
       );
-    copy = withResources(copy);
+    copy = withKinds(withResources(copy));
     const identityChanged =
       g === "machine" &&
       !fresh &&
@@ -605,6 +608,7 @@ function App({
     if (t.startsWith("*"))
       return a.length ? (t === "*keys" ? a.join(" + ") : a.map(ref)) : "無";
     if (k === "status") return statusTerms[a] || a;
+    if (t === "deviceKind") return kindName(d, a);
     return t.includes("|") ? terms[a] || a : String(a);
   }
   const section = (g: string) => {
@@ -1456,7 +1460,7 @@ async function start() {
       reactRoot.render(<LoginScreen onLogin={() => start()} />);
       return;
     }
-    await loadCatalog();
+    await Promise.all([loadCatalog(), loadDeviceKinds()]);
   }
   const id = database ? draftFromHash() : "";
   if (id) {

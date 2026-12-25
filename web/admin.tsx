@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Plus, Trash2, UserPlus } from "lucide-react";
 import { Modal } from "./editor";
 import { Resources } from "./catalog";
+import { DeviceKinds } from "./kinds";
 import {
   db,
   roleTerms,
@@ -369,7 +370,9 @@ function Members() {
 
 /** Admin-only management of accounts, memberships and the resource catalog. */
 export function AdminDialog({ me, close }: { me: User; close: () => void }) {
-  const [tab, setTab] = useState<"users" | "members" | "resources">("users");
+  const [tab, setTab] = useState<"users" | "members" | "resources" | "kinds">(
+    "users",
+  );
   return (
     <Modal title="系統管理" close={close}>
       <div className="scroll admin">
@@ -392,13 +395,21 @@ export function AdminDialog({ me, close }: { me: User; close: () => void }) {
           >
             部署資源
           </button>
+          <button
+            className={tab === "kinds" ? "on" : ""}
+            onClick={() => setTab("kinds")}
+          >
+            設備類別
+          </button>
         </div>
         {tab === "users" ? (
           <Users me={me} />
         ) : tab === "members" ? (
           <Members />
-        ) : (
+        ) : tab === "resources" ? (
           <Resources />
+        ) : (
+          <DeviceKinds />
         )}
       </div>
     </Modal>

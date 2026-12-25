@@ -38,7 +38,7 @@ func (c *checker) infrastructure() {
 	}
 	mounts := map[string][]Row{}
 	for _, d := range c.tables["devices"] {
-		if Str(d, "kind") == "server" {
+		if c.base(d) == "server" {
 			for _, k := range []string{"cpuCores", "ramGiB", "diskGiB", "os"} {
 				if d[k] == nil {
 					c.warn("V03", d, k, "規格待補")
@@ -147,7 +147,7 @@ func (c *checker) infrastructure() {
 		unique(d, "targetId", "dep/"+s+"/"+t, "V07", "重複呼叫")
 	}
 	for _, r := range c.tables["rules"] {
-		if Str(c.ref(r, "firewallId"), "kind") != "firewall" {
+		if c.base(c.ref(r, "firewallId")) != "firewall" {
 			c.bad("V07", r, "firewallId", "請選防火牆")
 		}
 		for _, k := range []string{"src", "dst"} {
