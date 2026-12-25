@@ -12,6 +12,8 @@ import {
   schema,
   statusTerms,
   allowedStatuses,
+  availableArtifacts,
+  catalog,
 } from "./core";
 
 export function Modal({
@@ -56,7 +58,7 @@ const hints: Record<string, string> = {
   version: "1.0.0",
   deployAfter: "不勾選代表無前置",
 };
-function fields(
+export function fields(
   doc: Doc,
   g: string,
   row: Row,
@@ -66,11 +68,7 @@ function fields(
 ) {
   const { label } = index(doc);
   return defs(g).map(({ k, t, optional }) => {
-    if (
-      k === "deviceId" &&
-      ["software", "resourceLabels"].includes(g) &&
-      deviceLocked
-    )
+    if (k === "deviceId" && g === "software" && deviceLocked)
       return (
         <label key={k}>
           所屬設備
@@ -143,26 +141,50 @@ function fields(
         </fieldset>
       );
     if (t.startsWith("*")) {
+      // Installations and features choose among the labels on their device;
+      // labels choose from the central catalog (or, offline, the snapshot).
+      const deviceLabels: string[] =
+        index(doc).rows[parent.deviceId]?.resourceLabelIds || [];
+      const source: Row[] =
+        t === "*artifacts" ? availableArtifacts(doc) : doc[t.slice(1)];
       const options: string[] =
         t === "*keys"
           ? (row.features || []).map((a: Row) => a.key).filter(Boolean)
-          : doc[t.slice(1)]
+          : source
               .filter(
                 (a: Row) =>
                   t !== "*resourceLabels" ||
-                  g === "artifacts" ||
-                  a.deviceId === parent.deviceId,
+                  g === "devices" ||
+                  deviceLabels.includes(a.id),
               )
               .map((a: Row) => a.id)
               .filter((id: string) => id !== parent.id);
+      const optionLabel = (id: string) => {
+        if (t === "*keys") return id;
+        if (t === "*artifacts") {
+          const a = source.find((x) => x.id === id);
+          const src = catalog.sources[id];
+          return (
+            (a ? a.name || id + " " + a.version : id) + (src ? " · " + src : "")
+          );
+        }
+        return label(id) + " (" + id + ")";
+      };
       return (
         <fieldset key={k}>
           <legend>{title}</legend>
           {k === "resourceLabelIds" && (
             <small>
-              {g === "artifacts"
-                ? "掛上標籤後，會提供給選用此標籤的軟體。刪除資源不影響標籤與軟體需求。"
-                : "選用此設備的標籤，配對標籤下的所有資源。可返回設備新增資源標籤。"}
+              {g === "devices"
+                ? "掛上此機台的部署標籤後，這台設備的軟體安裝即可選用。"
+                : "只列出所屬設備已掛上的部署標籤，會納入標籤內的所有部署資源。"}
+            </small>
+          )}
+          {k === "artifactIds" && (
+            <small>
+              {catalog.enabled
+                ? "從中央部署資源目錄挑選。資源內容由系統管理員集中維護，草稿會自動帶入最新內容。"
+                : "離線模式只能挑選文件內已有的部署資源；中央目錄須在資料庫模式維護。"}
             </small>
           )}
           <div className="checks">
@@ -179,7 +201,7 @@ function fields(
                     )
                   }
                 />
-                {t === "*keys" ? id : label(id) + " (" + id + ")"}
+                {optionLabel(id)}
               </label>
             ))}
           </div>
@@ -282,7 +304,8 @@ export function Editor({
   const [current, set] = useState<Row>(() => {
     if (id) return structuredClone(index(doc).rows[id]);
     const row = blank(g);
-    if (edit.deviceId) row.deviceId = edit.deviceId;
+    if (edit.deviceId && defs(g).some((f) => f.k === "deviceId"))
+      row.deviceId = edit.deviceId;
     if (!fresh) {
       let n = 1;
       const { rows } = index(doc);

@@ -183,21 +183,30 @@ func validBase(kind, base string) bool {
 	return e == nil && u.Hostname() != "" && u.User == nil && u.Scheme == "https" && !strings.ContainsAny(raw, "?#@%\\ \r\n\t") && (u.Path == "" || clean(u.Path)) && (kind != "oci" || u.Path == "" || imagePath.MatchString(u.Path[1:]))
 }
 func (c *checker) resources() {
-	byLabel := map[string][]string{}
-	for _, label := range c.tables["resourceLabels"] {
-		if Str(label, "deviceId") == "" {
-			c.warn("V10", label, "deviceId", "資源標籤尚未指派設備")
+	attached := map[string]bool{}
+	for _, d := range c.tables["devices"] {
+		for _, label := range ids(d, "resourceLabelIds") {
+			attached[label] = true
 		}
 	}
+	for _, label := range c.tables["resourceLabels"] {
+		if !attached[Str(label, "id")] {
+			c.warn("V10", label, "id", "部署標籤尚未掛到任何設備")
+		}
+	}
+	c.catalog()
+	c.software()
+}
+
+// catalog checks repositories and artifacts, the part of a document that
+// mirrors the central resource catalog, and computes each resource's source.
+func (c *checker) catalog() {
 	for _, r := range c.tables["repositories"] {
 		if !validBase(Str(r, "type"), Str(r, "base")) {
 			c.bad("V11", r, "base", "請填 OCI 主機或 HTTPS 來源，不可含憑證、參數或相對路徑")
 		}
 	}
 	for _, a := range c.tables["artifacts"] {
-		for _, label := range ids(a, "resourceLabelIds") {
-			byLabel[label] = append(byLabel[label], Str(a, "id"))
-		}
 		bad := func(k string) { c.bad("V11", a, k, "資源必填欄位缺漏、格式或來源類型不符") }
 		r := c.ref(a, "repositoryId")
 		kind := Str(r, "type")
@@ -259,6 +268,13 @@ func (c *checker) resources() {
 		}
 		c.Sources[Str(a, "id")] = src
 	}
+}
+
+func (c *checker) software() {
+	byLabel := map[string][]string{}
+	for _, label := range c.tables["resourceLabels"] {
+		byLabel[Str(label, "id")] = ids(label, "artifactIds")
+	}
 	for _, s := range c.tables["software"] {
 		id := Str(s, "id")
 		if slices.Contains(ids(s, "deployAfter"), id) {
@@ -286,7 +302,7 @@ func (c *checker) resources() {
 		for _, label := range labels {
 			matches := byLabel[label]
 			if len(matches) == 0 {
-				c.warn("V10", s, "resourceLabelIds", "標籤「"+Str(c.byID[label], "name")+"」尚無部署資源")
+				c.warn("V10", s, "resourceLabelIds", "部署標籤「"+Str(c.byID[label], "name")+"」尚無部署資源")
 			}
 			required = append(required, matches...)
 		}
@@ -294,7 +310,7 @@ func (c *checker) resources() {
 		required = slices.Compact(required)
 		c.Required[id] = required
 		if len(labels) == 0 {
-			c.warn("V10", s, "resourceLabelIds", "資源標籤待補")
+			c.warn("V10", s, "resourceLabelIds", "部署標籤待補")
 		}
 		targets := map[string]string{}
 		for _, k := range required {

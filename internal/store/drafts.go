@@ -53,16 +53,24 @@ JOIN machines m ON m.id = d.machine_id
 JOIN customers c ON c.id = m.customer_id
 WHERE d.id = $1`
 
-func getDraft(ctx context.Context, q interface {
-	QueryRow(context.Context, string, ...any) pgx.Row
-}, id string) (Draft, error) {
+// getDraft returns the latest save with its resource snapshot taken from the
+// current catalog. A save that predates the catalog has its resources
+// imported first, so the import writes inside tx.
+func getDraft(ctx context.Context, tx pgx.Tx, userID, id string) (Draft, error) {
 	var d Draft
 	var raw []byte
-	err := scanDraftInfo(q.QueryRow(ctx, draftQuery, id), &d.DraftInfo, &d.Customer, &d.Code, &d.SchemaVersion, &raw)
+	err := scanDraftInfo(tx.QueryRow(ctx, draftQuery, id), &d.DraftInfo, &d.Customer, &d.Code, &d.SchemaVersion, &raw)
 	if err != nil {
 		return d, notFound(err)
 	}
-	d.Document, err = upgraded(raw)
+	doc, legacy, err := decodeDoc(raw)
+	if err != nil {
+		return d, err
+	}
+	if err := syncResources(ctx, tx, userID, doc, legacy, false); err != nil {
+		return d, err
+	}
+	d.Document, err = json.Marshal(doc)
 	return d, err
 }
 
@@ -71,9 +79,17 @@ func (s *Store) GetDraft(ctx context.Context, actor Actor, id string) (Draft, er
 	if err != nil {
 		return Draft{}, err
 	}
-	d, err := getDraft(ctx, s.pool, id)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Draft{}, err
+	}
+	defer tx.Rollback(ctx)
+	d, err := getDraft(ctx, tx, actor.ID, id)
+	if err != nil {
+		return Draft{}, err
+	}
 	d.Role = role
-	return d, err
+	return d, tx.Commit(ctx)
 }
 
 // CreateDraft opens a draft on a machine. Without doc it starts from the live
@@ -100,13 +116,14 @@ WHERE m.id = $1 AND m.archived_at IS NULL`, machineID).Scan(&customer, &code, &l
 	if err != nil {
 		return Draft{}, notFound(err)
 	}
+	imported := doc != nil
 	if doc == nil {
 		if live == nil {
 			return Draft{}, ErrNoBase
 		}
 		doc = liveDoc
 	}
-	draftID, err := insertDraft(ctx, tx, userID, machineID, customer, code, live, title, doc)
+	draftID, err := insertDraft(ctx, tx, userID, machineID, customer, code, live, title, doc, imported)
 	if err != nil {
 		return Draft{}, err
 	}
@@ -118,10 +135,15 @@ WHERE m.id = $1 AND m.archived_at IS NULL`, machineID).Scan(&customer, &code, &l
 
 // insertDraft writes a draft and its first save inside tx. Imports may carry
 // any status (e.g. an as-built file); later saves are checked against the
-// previous save.
-func insertDraft(ctx context.Context, tx pgx.Tx, userID, machineID, customer, code string, live *string, title string, doc []byte) (string, error) {
-	parsed, err := decode(doc)
+// previous save. A user-supplied document (imported) has its embedded
+// resources merged into the catalog; a copy of the live revision follows the
+// current catalog instead.
+func insertDraft(ctx context.Context, tx pgx.Tx, userID, machineID, customer, code string, live *string, title string, doc []byte, imported bool) (string, error) {
+	parsed, legacy, err := decodeDoc(doc)
 	if err != nil {
+		return "", err
+	}
+	if err := syncResources(ctx, tx, userID, parsed, legacy, imported); err != nil {
 		return "", err
 	}
 	body, version, err := prepare(customer, code, parsed)
@@ -157,7 +179,7 @@ func (s *Store) SaveDraft(ctx context.Context, actor Actor, draftID string, expe
 		return Draft{}, err
 	}
 	userID := actor.ID
-	cur, err := lockDraft(ctx, tx, draftID, expectedSaveNo)
+	cur, err := lockDraft(ctx, tx, userID, draftID, expectedSaveNo)
 	if err != nil {
 		var conflict *ConflictError
 		if errors.As(err, &conflict) {
@@ -165,8 +187,11 @@ func (s *Store) SaveDraft(ctx context.Context, actor Actor, draftID string, expe
 		}
 		return Draft{}, err
 	}
-	parsed, err := decode(doc)
+	parsed, legacy, err := decodeDoc(doc)
 	if err != nil {
+		return Draft{}, err
+	}
+	if err := syncResources(ctx, tx, userID, parsed, legacy, false); err != nil {
 		return Draft{}, err
 	}
 	body, version, err := prepare(cur.customer, cur.code, parsed)
@@ -179,7 +204,7 @@ func (s *Store) SaveDraft(ctx context.Context, actor Actor, draftID string, expe
 	if err := writeSave(ctx, tx, draftID, cur.saveNo+1, version, body, userID); err != nil {
 		return Draft{}, err
 	}
-	d, err := getDraft(ctx, tx, draftID)
+	d, err := getDraft(ctx, tx, userID, draftID)
 	if err != nil {
 		return Draft{}, err
 	}
@@ -197,7 +222,9 @@ type draftState struct {
 
 // lockDraft locks an open draft and checks that expectedSaveNo is still its
 // latest save; otherwise it returns *ConflictError with the latest save.
-func lockDraft(ctx context.Context, tx pgx.Tx, draftID string, expectedSaveNo int) (draftState, error) {
+// The returned document's resource snapshot is resolved from the catalog, so
+// an order freeze or activation freezes the current resources.
+func lockDraft(ctx context.Context, tx pgx.Tx, userID, draftID string, expectedSaveNo int) (draftState, error) {
 	var st draftState
 	var closed bool
 	var raw []byte
@@ -213,7 +240,7 @@ FROM drafts WHERE id = $1 FOR UPDATE`, draftID).Scan(&st.machineID, &st.baseRevi
 		return st, ErrClosed
 	}
 	if st.saveNo != expectedSaveNo {
-		current, err := getDraft(ctx, tx, draftID)
+		current, err := getDraft(ctx, tx, userID, draftID)
 		if err != nil {
 			return st, err
 		}
@@ -228,10 +255,14 @@ WHERE s.draft_id = $1 AND s.save_no = $3`, draftID, st.machineID, st.saveNo).Sca
 	if err != nil {
 		return st, err
 	}
-	st.doc, err = decode(raw)
+	doc, legacy, err := decodeDoc(raw)
 	if err != nil {
 		return st, err
 	}
+	if err := syncResources(ctx, tx, userID, doc, legacy, false); err != nil {
+		return st, err
+	}
+	st.doc = doc
 	model.Analyze(st.doc) // normalizes numbers for comparisons
 	return st, nil
 }

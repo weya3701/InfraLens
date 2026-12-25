@@ -1,4 +1,4 @@
-import type { Doc, Issue, Report } from "./core";
+import { catalog, type Doc, type Issue, type Report, type Row } from "./core";
 
 export type Role = "viewer" | "editor" | "approver" | "admin";
 export const roleTerms: Record<string, string> = {
@@ -82,6 +82,12 @@ export type Revision = {
   };
   doc?: Doc;
 };
+export type Catalog = {
+  repositories: Row[];
+  artifacts: Row[];
+  sources: Record<string, string>;
+};
+export type CatalogKind = "repositories" | "artifacts";
 export type Change = {
   id: string;
   field: string;
@@ -255,9 +261,24 @@ export const db = {
       doc,
     }),
   draft: (id: string) => call<Draft>("GET", "/api/drafts/" + id),
+  catalog: () => call<Catalog>("GET", "/api/catalog"),
+  /** Admins: creates or replaces a repository or artifact in the catalog. */
+  putCatalogItem: (kind: CatalogKind, id: string, row: Row) =>
+    call<Row>(
+      "PUT",
+      "/api/catalog/" + kind + "/" + encodeURIComponent(id),
+      row,
+    ),
+  deleteCatalogItem: (kind: CatalogKind, id: string) =>
+    call<{}>("DELETE", "/api/catalog/" + kind + "/" + encodeURIComponent(id)),
   save: (id: string, saveNo: number, doc: Doc) =>
     call<Draft>("PUT", "/api/drafts/" + id, { saveNo, doc }),
 };
+
+/** Loads the central resource catalog into core's shared catalog state. */
+export async function loadCatalog() {
+  Object.assign(catalog, await db.catalog(), { enabled: true });
+}
 
 export function remoteOf({ doc, ...rest }: Draft): Remote {
   return rest;

@@ -102,20 +102,28 @@ test("new standalone host and referenced deletion protection", async ({
   await expect(p.locator(".paper")).toContainText("獨立主機");
   await expect(p.locator(".paper")).not.toContainText("APP-01");
 });
-test("resource labels survive deletion and resolve a replacement resource", async ({
+test("deployment labels list resources; emptying one keeps requirements", async ({
   page: p,
 }) => {
-  p.on("dialog", (d) => d.accept());
+  const labels = p.locator(".catalog .group", { hasText: "部署標籤" });
+  await labels.getByRole("button", { name: /^部署標籤/ }).click();
+  await labels.getByTitle("Detect 模型", { exact: true }).click();
+  await expect(p.locator(".properties")).toContainText("標籤內的部署資源");
+  await expect(p.locator(".properties")).toContainText("aDetect");
+  await expect(p.locator(".properties")).toContainText("APP-01");
+
+  // 部署資源為中央目錄的快照，不能在文件內編輯
   await button(p, "部署").click();
   await p.locator('.paper [data-id="aDetect"]').click();
-  await button(p, "編輯部署資源").click();
-  await expect(
-    p.getByLabel("Detect 模型 · APP-01 (detectModel)", { exact: true }),
-  ).toBeChecked();
-  await button(p, "取消").click();
-  await p.getByTitle("刪除", { exact: true }).click();
+  await expect(button(p, "編輯部署資源")).toHaveCount(0);
+  await expect(p.locator(".properties")).toContainText("集中維護");
+
+  // 從標籤移除資源：軟體與功能仍保留標籤需求
+  await labels.getByTitle("Detect 模型", { exact: true }).click();
+  await button(p, "編輯部署標籤").click();
+  await p.getByLabel(/^aDetect 3\.2/).uncheck();
+  await apply(p);
   await expect(p.locator(".paper")).not.toContainText("obj.onnx");
-  await expect(p.locator(".state")).toHaveText("規劃稿");
   await p.locator('.paper [data-id="infer"]').first().click();
   await button(p, "編輯軟體安裝").click();
   await expect(p.getByLabel("Detect", { exact: true })).toBeChecked();
@@ -124,36 +132,30 @@ test("resource labels survive deletion and resolve a replacement resource", asyn
       .locator("section")
       .filter({ has: p.locator('input[name="key"][value="Detect"]') })
       .last()
-      .getByLabel("Detect 模型 · APP-01 (detectModel)", { exact: true }),
+      .getByLabel("Detect 模型 (detectModel)", { exact: true }),
   ).toBeChecked();
   await button(p, "取消").click();
 
-  await p.getByTitle("新增部署資源", { exact: true }).click();
-  await p.locator('[name="type"]').selectOption("model");
-  await p.locator('[name="repositoryId"]').selectOption("models");
-  await p
-    .getByLabel("Detect 模型 · APP-01 (detectModel)", { exact: true })
-    .check();
-  await p.locator('[name="path"]').fill("detect/4.0/replacement.onnx");
-  await p.locator('[name="version"]').fill("4.0");
-  await p.locator('[name="target"]').fill("/models/replacement.onnx");
+  // 加回標籤即恢復，不需修改軟體安裝
+  await labels.getByTitle("Detect 模型", { exact: true }).click();
+  await button(p, "編輯部署標籤").click();
+  await p.getByLabel(/^aDetect 3\.2/).check();
   await apply(p);
-  await expect(p.locator(".paper")).toContainText("replacement.onnx");
+  await expect(p.locator(".paper")).toContainText("obj.onnx");
 
   const pending = p.waitForEvent("download");
   await p.getByText("儲存 YAML", { exact: false }).click();
-  const saved = readFileSync(await (await pending).path());
-  expect(saved.toString()).toContain("resourceLabelIds");
-  expect(saved.toString()).not.toContain("artifactIds");
+  const saved = readFileSync(await (await pending).path()).toString();
+  expect(saved).toContain('schemaVersion: "4.4"');
+  expect(saved).toContain("artifactIds");
   await button(p, "確認已保存").click();
   await p.locator("input[type=file]").setInputFiles({
     name: "labels.yaml",
     mimeType: "text/plain",
-    buffer: saved,
+    buffer: Buffer.from(saved),
   });
   await button(p, "部署").click();
-  await expect(p.locator(".paper")).toContainText("replacement.onnx");
-  await expect(p.locator(".paper")).not.toContainText("obj.onnx");
+  await expect(p.locator(".paper")).toContainText("obj.onnx");
 });
 test("v3 migration requires reviewing each software instance", async ({
   page: p,
@@ -167,73 +169,54 @@ test("v3 migration requires reviewing each software instance", async ({
   await expect(p.locator(".state")).toHaveText("規劃稿");
   await expect(p.locator(".paper")).toContainText("Orders");
 });
-test("each device manages its own installations and labels", async ({
+test("devices carry deployment labels that their installations choose from", async ({
   page: p,
 }) => {
   const device = (id: string) =>
     p.locator('.catalog [data-device-id="' + id + '"]');
+  const region = (name: string) => p.getByRole("region", { name, exact: true });
   await expect(device("h")).toHaveText("APP-01");
   await expect(p.locator(".catalog")).not.toContainText("軟體安裝");
-  await expect(p.locator(".catalog")).not.toContainText("資源標籤");
   await expect(device("sw")).not.toContainText("Inference");
   await p.getByTitle("APP-01", { exact: true }).click();
-  await expect(
-    p.getByRole("region", { name: "軟體安裝清單", exact: true }),
-  ).toContainText("Inference 2.3.1");
+  await expect(region("軟體安裝清單")).toContainText("Inference 2.3.1");
+  await expect(region("部署標籤清單")).toContainText("Detect 模型");
   await p.getByTitle("SW-01", { exact: true }).click();
-  await expect(
-    p.getByRole("region", { name: "軟體安裝清單", exact: true }),
-  ).toContainText("尚無軟體安裝");
-  await p.getByTitle("新增資源標籤", { exact: true }).click();
-  await expect(p.locator('[name="deviceId"]')).toHaveValue("SW-01");
-  await expect(p.locator('[name="deviceId"]')).toHaveAttribute("readonly");
+  await expect(region("軟體安裝清單")).toContainText("尚無軟體安裝");
+  await expect(region("部署標籤清單")).toContainText("尚未掛上部署標籤");
+
+  // 從設備新增的部署標籤會自動掛上這台設備
+  await region("部署標籤清單").getByTitle("新增部署標籤").click();
+  await expect(p.locator('[name="deviceId"]')).toHaveCount(0);
   await p.locator('[name="name"]').fill("交換器設定");
+  await p.getByLabel(/^aCfg /).check();
   const labelId = await p.locator('[name="id"]').inputValue();
   await apply(p);
-  await button(p, "返回SW-01").click();
-  await p.getByTitle("新增軟體安裝", { exact: true }).click();
+  await p.getByTitle("SW-01", { exact: true }).click();
+  await expect(region("部署標籤清單")).toContainText("交換器設定");
+
+  // 軟體安裝只能選所屬設備已掛的標籤
+  await region("軟體安裝清單").getByTitle("新增軟體安裝").click();
   await expect(p.locator('[name="deviceId"]')).toHaveValue("SW-01");
   await expect(
-    p.getByLabel("Detect 模型 · APP-01 (detectModel)", { exact: true }),
+    p.getByLabel("Detect 模型 (detectModel)", { exact: true }),
   ).toHaveCount(0);
-  await p
-    .getByLabel("交換器設定 · SW-01 (" + labelId + ")", { exact: true })
-    .check();
+  await p.getByLabel("交換器設定 (" + labelId + ")", { exact: true }).check();
   await p.locator('[name="name"]').fill("Switch Agent");
   await p.locator('[name="version"]').fill("1.0");
   await p.locator('[name="runtime"]').fill("Embedded");
   await apply(p);
-  await expect(device("sw")).toHaveText("SW-01");
   await expect(device("h")).not.toContainText("Switch Agent");
   await button(p, "返回SW-01").click();
-  await expect(
-    p.getByRole("region", { name: "軟體安裝清單", exact: true }),
-  ).toContainText("Switch Agent 1.0");
-  await expect(
-    p.getByRole("region", { name: "資源標籤清單", exact: true }),
-  ).toContainText("交換器設定");
+  await expect(region("軟體安裝清單")).toContainText("Switch Agent 1.0");
+
+  // 編輯設備可掛上機台既有的部署標籤，同一標籤可給多台設備
+  await button(p, "編輯設備").click();
   await p
-    .getByRole("region", { name: "軟體安裝清單", exact: true })
-    .getByRole("button", { name: /Switch Agent 1.0/ })
-    .click();
-  await button(p, "編輯軟體安裝").click();
-  await p.locator('[name="version"]').fill("1.1");
+    .getByLabel("PostgreSQL 映像 (postgresImage)", { exact: true })
+    .check();
   await apply(p);
-  await button(p, "返回SW-01").click();
-  await p
-    .getByRole("region", { name: "資源標籤清單", exact: true })
-    .getByRole("button", { name: /交換器設定/ })
-    .click();
-  await button(p, "編輯資源標籤").click();
-  await p.locator('[name="name"]').fill("交換器設定更新");
-  await apply(p);
-  await button(p, "返回SW-01").click();
-  await expect(
-    p.getByRole("region", { name: "軟體安裝清單", exact: true }),
-  ).toContainText("Switch Agent 1.1");
-  await expect(
-    p.getByRole("region", { name: "資源標籤清單", exact: true }),
-  ).toContainText("交換器設定更新");
+  await expect(region("部署標籤清單")).toContainText("PostgreSQL 映像");
   await p.getByPlaceholder("搜尋名稱、IP、ID").fill("Switch Agent");
   await expect(device("sw")).toBeVisible();
   await expect(device("h")).toHaveCount(0);
@@ -242,7 +225,7 @@ test("each device manages its own installations and labels", async ({
   const pending = p.waitForEvent("download");
   await p.getByText("儲存 YAML", { exact: false }).click();
   const saved = readFileSync(await (await pending).path());
-  expect(saved.toString()).toContain("4.3");
+  expect(saved.toString()).toContain("4.4");
   await button(p, "確認已保存").click();
   await p.locator("input[type=file]").setInputFiles({
     name: "devices.yaml",
@@ -250,12 +233,9 @@ test("each device manages its own installations and labels", async ({
     buffer: saved,
   });
   await p.getByTitle("SW-01", { exact: true }).click();
-  await expect(
-    p.getByRole("region", { name: "軟體安裝清單", exact: true }),
-  ).toContainText("Switch Agent 1.1");
-  await expect(
-    p.getByRole("region", { name: "資源標籤清單", exact: true }),
-  ).toContainText("交換器設定更新");
+  await expect(region("軟體安裝清單")).toContainText("Switch Agent 1.0");
+  await expect(region("部署標籤清單")).toContainText("交換器設定");
+  await expect(region("部署標籤清單")).toContainText("PostgreSQL 映像");
 });
 test("cyclic deployment allows draft only", async ({ page: p }) => {
   await p.getByTitle("APP-01", { exact: true }).click();

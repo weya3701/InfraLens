@@ -168,7 +168,7 @@ RETURNING id`, customer).Scan(&customerID)
 	}
 	draftID := ""
 	if doc != nil {
-		if draftID, err = insertDraft(ctx, tx, actor.ID, machineID, customer, code, nil, title, doc); err != nil {
+		if draftID, err = insertDraft(ctx, tx, actor.ID, machineID, customer, code, nil, title, doc, true); err != nil {
 			return Machine{}, "", err
 		}
 	}
