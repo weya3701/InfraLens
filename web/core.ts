@@ -162,6 +162,62 @@ export const terms: Record<string, string> = {
 };
 export const byId = (a: Row, b: Row) =>
   a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+/** Device kinds every document knows; others are defined by admins. */
+export const builtinKinds = ["server", "switch", "firewall"];
+/** Custom device kinds from the database (database mode only). */
+export const deviceKinds: { enabled: boolean; list: Row[] } = {
+  enabled: false,
+  list: [],
+};
+/** A kind's definition: built-in, the document's snapshot, or the database. */
+export function kindDef(d: Doc, kind: string): Row | undefined {
+  if (builtinKinds.includes(kind))
+    return { id: kind, name: terms[kind], base: kind };
+  return (
+    deviceKinds.list.find((k) => k.id === kind) ||
+    (d.deviceKinds || []).find((k: Row) => k.id === kind)
+  );
+}
+export const kindName = (d: Doc, kind: string) =>
+  kindDef(d, kind)?.name || kind;
+/** The built-in kind a device kind behaves like. */
+export const kindBase = (d: Doc, kind: string) => kindDef(d, kind)?.base || "";
+/**
+ * Kinds a device may choose: built-ins, the database's custom kinds (or,
+ * offline, the document's snapshot) and the device's current kind, which may
+ * have been deleted since.
+ */
+export function kindOptions(d: Doc, current?: string): string[] {
+  const out = [...builtinKinds];
+  const custom = deviceKinds.enabled ? deviceKinds.list : d.deviceKinds || [];
+  for (const k of custom) if (!out.includes(k.id)) out.push(k.id);
+  if (current && !out.includes(current)) out.push(current);
+  return out;
+}
+/**
+ * In database mode, fills the document's deviceKinds snapshot with the
+ * definitions of the custom kinds its devices use, as the server does.
+ */
+export function withKinds(d: Doc): Doc {
+  if (!deviceKinds.enabled) return d;
+  const used = [
+    ...new Set<string>(
+      d.devices
+        .map((a: Row) => a.kind)
+        .filter((k: string) => k && !builtinKinds.includes(k)),
+    ),
+  ].sort();
+  const defs = used.map((k) => kindDef(d, k)).filter(Boolean) as Row[];
+  const next = { ...d };
+  if (defs.length)
+    next.deviceKinds = defs.map((k) => ({
+      id: k.id,
+      name: k.name,
+      base: k.base,
+    }));
+  else delete next.deviceKinds;
+  return next;
+}
 /** Groups that mirror the central resource catalog; read-only in documents. */
 export const catalogGroups = ["repositories", "artifacts"];
 /**
@@ -222,7 +278,13 @@ export function blank(g: string) {
   const row: Row = {};
   for (const { k, t, optional } of defs(g))
     if (!optional)
-      row[k] = t.startsWith("*") ? [] : t.includes("|") ? t.split("|")[0] : "";
+      row[k] = t.startsWith("*")
+        ? []
+        : t.includes("|")
+          ? t.split("|")[0]
+          : t === "deviceKind"
+            ? "server"
+            : "";
   return row;
 }
 export function index(d: Doc) {

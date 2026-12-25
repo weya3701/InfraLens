@@ -414,13 +414,17 @@ func resolveResources(ctx context.Context, q dbtx, d model.Document) error {
 	return nil
 }
 
-// syncResources imports a document's embedded resources when it predates the
-// catalog or was imported by a user, then resolves its snapshot.
+// syncResources refreshes a document's shared snapshots: it imports the
+// embedded resources when the document predates the catalog or was imported
+// by a user, resolves the resource snapshot and the custom device kinds.
 func syncResources(ctx context.Context, tx pgx.Tx, userID string, d model.Document, legacy, imported bool) error {
 	if legacy || imported {
 		if err := importResources(ctx, tx, userID, d, legacy); err != nil {
 			return err
 		}
 	}
-	return resolveResources(ctx, tx, d)
+	if err := resolveResources(ctx, tx, d); err != nil {
+		return err
+	}
+	return resolveKinds(ctx, tx, d)
 }

@@ -1,4 +1,11 @@
-import { catalog, type Doc, type Issue, type Report, type Row } from "./core";
+import {
+  catalog,
+  deviceKinds,
+  type Doc,
+  type Issue,
+  type Report,
+  type Row,
+} from "./core";
 
 export type Role = "viewer" | "editor" | "approver" | "admin";
 export const roleTerms: Record<string, string> = {
@@ -88,6 +95,7 @@ export type Catalog = {
   sources: Record<string, string>;
 };
 export type CatalogKind = "repositories" | "artifacts";
+export type DeviceKind = { id: string; name: string; base: string };
 export type Change = {
   id: string;
   field: string;
@@ -262,6 +270,16 @@ export const db = {
     }),
   draft: (id: string) => call<Draft>("GET", "/api/drafts/" + id),
   catalog: () => call<Catalog>("GET", "/api/catalog"),
+  deviceKinds: async () =>
+    (await call<{ kinds: DeviceKind[] }>("GET", "/api/device-kinds")).kinds,
+  /** Admins: creates or replaces a custom device kind. */
+  putDeviceKind: (k: DeviceKind) =>
+    call<DeviceKind>("PUT", "/api/device-kinds/" + encodeURIComponent(k.id), {
+      name: k.name,
+      base: k.base,
+    }),
+  deleteDeviceKind: (id: string) =>
+    call<{}>("DELETE", "/api/device-kinds/" + encodeURIComponent(id)),
   /** Admins: creates or replaces a repository or artifact in the catalog. */
   putCatalogItem: (kind: CatalogKind, id: string, row: Row) =>
     call<Row>(
@@ -274,6 +292,11 @@ export const db = {
   save: (id: string, saveNo: number, doc: Doc) =>
     call<Draft>("PUT", "/api/drafts/" + id, { saveNo, doc }),
 };
+
+/** Loads the custom device kinds into core's shared state. */
+export async function loadDeviceKinds() {
+  Object.assign(deviceKinds, { enabled: true, list: await db.deviceKinds() });
+}
 
 /** Loads the central resource catalog into core's shared catalog state. */
 export async function loadCatalog() {

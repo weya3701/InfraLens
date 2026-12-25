@@ -1,4 +1,4 @@
-schemaVersion: "4.4"
+schemaVersion: "4.5"
 machine:
   customer: ACME
   id: M01

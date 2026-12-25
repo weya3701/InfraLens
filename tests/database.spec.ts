@@ -508,3 +508,44 @@ test("admin maintains the central catalog; drafts pick resources and follow upda
   });
   expect(del.status()).toBe(409);
 });
+
+test("admin adds a device kind that behaves like its base kind", async ({
+  page: p,
+}) => {
+  const stamp = Date.now();
+  const kind = "waf" + stamp;
+  await createDraft(p, "E2E-kind-" + stamp);
+
+  // 系統管理 → 設備類別：新增基礎類型為防火牆的 WAF
+  await button(p, "系統管理").click();
+  const admin = p.locator("dialog[open]", { hasText: "系統管理" });
+  await admin.getByRole("button", { name: "設備類別", exact: true }).click();
+  await expect(admin.locator(".admin-table")).toContainText("內建");
+  await admin.getByRole("button", { name: "新增設備類別" }).click();
+  await admin.locator('[name="kind-id"]').fill(kind);
+  await admin.locator('[name="kind-name"]').fill("WAF " + stamp);
+  await admin.locator('[name="kind-base"]').selectOption("firewall");
+  await admin.getByRole("button", { name: "儲存", exact: true }).click();
+  await expect(admin.locator(".admin-table")).toContainText("WAF " + stamp);
+  await admin.getByLabel("關閉").click();
+
+  // 把防火牆設備改為新類別：防火牆規則仍然有效
+  await p.getByTitle("FW-01", { exact: true }).click();
+  await button(p, "編輯設備").click();
+  await p.locator('[name="kind"]').selectOption(kind);
+  await button(p, "套用變更").click();
+  await expect(p.locator(".properties")).toContainText("WAF " + stamp);
+  await button(p, "儲存草稿 *").click();
+  await expect(p.locator(".draft-badge")).toHaveText("首次建置 · 第 2 次儲存");
+  await button(p, "資安").click();
+  await expect(p.locator(".paper")).toContainText("FW-01");
+
+  // 刪除類別後：草稿保留定義，重新開啟仍顯示名稱且可儲存
+  const del = await p.request.delete("/api/device-kinds/" + kind, {
+    headers: { "X-InfraLens": "1" },
+  });
+  expect(del.ok()).toBe(true);
+  await p.reload();
+  await p.getByTitle("FW-01", { exact: true }).click();
+  await expect(p.locator(".properties")).toContainText("WAF " + stamp);
+});

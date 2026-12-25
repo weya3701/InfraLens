@@ -14,6 +14,9 @@ import {
   allowedStatuses,
   availableArtifacts,
   catalog,
+  kindBase,
+  kindName,
+  kindOptions,
 } from "./core";
 
 export function Modal({
@@ -220,7 +223,7 @@ export function fields(
       ? doc[t.slice(1)]
           .filter((a: Row) =>
             k === "firewallId"
-              ? a.kind === "firewall"
+              ? kindBase(doc, a.kind) === "firewall"
               : g === "health"
                 ? a.protocol === "tcp" && a.softwareId === parent.id
                 : true,
@@ -228,7 +231,9 @@ export function fields(
           .map((a: Row) => a.id)
       : k === "status"
         ? allowedStatuses(index(doc).rows[row.id]?.status)
-        : t.split("|");
+        : t === "deviceKind"
+          ? kindOptions(doc, index(doc).rows[row.id]?.kind)
+          : t.split("|");
     const required =
       !optional ||
       g === "health" ||
@@ -237,7 +242,7 @@ export function fields(
       <label key={k}>
         {title}
         {required && <em> *</em>}
-        {ref || t.includes("|") ? (
+        {ref || t.includes("|") || t === "deviceKind" ? (
           <select
             name={k}
             value={v ?? ""}
@@ -257,7 +262,9 @@ export function fields(
                   ? label(id) + " (" + id + ")"
                   : k === "status"
                     ? statusTerms[id]
-                    : terms[id] || id}
+                    : t === "deviceKind"
+                      ? kindName(doc, id)
+                      : terms[id] || id}
               </option>
             ))}
           </select>

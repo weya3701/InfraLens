@@ -10,11 +10,12 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
 // SchemaVersion is the document format this build writes.
-const SchemaVersion = "4.4"
+const SchemaVersion = "4.5"
 
 type Row = map[string]any
 type Document = map[string]any
@@ -24,7 +25,7 @@ type Document = map[string]any
 var Fields = map[string]string{
 	"machine":        "customer id state:planned|asBuilt ownerTeam verifiedBy? verifiedAt? evidence?",
 	"racks":          "name capacityU:int status:planned|ordered|delivered|installed|live",
-	"devices":        "name kind:server|switch|firewall status:planned|ordered|delivered|installed|live rackId?:@racks startU?:int heightU?:int cpuCores?:int ramGiB?:int diskGiB?:int os? gpu? model? serial? resourceLabelIds?:*resourceLabels",
+	"devices":        "name kind:deviceKind status:planned|ordered|delivered|installed|live rackId?:@racks startU?:int heightU?:int cpuCores?:int ramGiB?:int diskGiB?:int os? gpu? model? serial? resourceLabelIds?:*resourceLabels",
 	"ports":          "name deviceId:@devices mac? speedMbps?:int",
 	"links":          "portA:@ports portB:@ports",
 	"networks":       "name zone:external|dmz|internal cidr vlanId?:int gateway?",
@@ -38,7 +39,13 @@ var Fields = map[string]string{
 	"artifacts":      "type:image|model|binary|config repositoryId:@repositories path version tag? revision? digest? target?",
 	"health":         "type:tcp|http|manual serviceId?:@services scheme?:http|https path? expectedStatus?:int expectation?",
 	"features":       "key resourceLabelIds:*resourceLabels",
+	"deviceKinds":    "id name base:server|switch|firewall",
 }
+
+// BuiltinKinds are the device kinds every document knows. Other kinds are
+// defined by admins and carried in the document's deviceKinds snapshot; each
+// behaves like its base kind (spec reminders, firewall rules, icons).
+var BuiltinKinds = []string{"server", "switch", "firewall"}
 var Groups = []string{"racks", "devices", "ports", "links", "networks", "addresses", "software", "services", "dependencies", "rules", "repositories", "resourceLabels", "artifacts"}
 
 func init() {
@@ -138,6 +145,10 @@ func Upgrade(d Document) (Document, bool, error) {
 			return nil, false, err
 		}
 	}
+	if d["schemaVersion"] == "4.4" {
+		// 4.5 adds the optional deviceKinds snapshot; nothing to convert.
+		d["schemaVersion"] = "4.5"
+	}
 	return d, old, nil
 }
 
@@ -145,7 +156,9 @@ func Upgrade(d Document) (Document, bool, error) {
 // resource catalog (4.4), so its embedded resources must be imported.
 func Legacy(d Document) bool {
 	v, _ := d["schemaVersion"].(string)
-	return v != SchemaVersion
+	major, minor, _ := strings.Cut(v, ".")
+	m, _ := strconv.Atoi(minor)
+	return major < "4" || major == "4" && m < 4
 }
 
 // 4.3 → 4.4: resources move to the central catalog. A label now lists its
@@ -405,7 +418,46 @@ type checker struct {
 	tables map[string][]Row
 	byID   map[string]Row
 	groups map[string]string
+	kinds  map[string]string // device kind → base kind
 }
+
+// deviceKinds validates the optional custom kind snapshot. Kind IDs have
+// their own namespace, separate from object IDs.
+func (c *checker) deviceKinds() {
+	c.kinds = map[string]string{}
+	for _, k := range BuiltinKinds {
+		c.kinds[k] = k
+	}
+	x, present := c.doc["deviceKinds"]
+	if !present {
+		return
+	}
+	a, ok := x.([]any)
+	if !ok {
+		c.bad("V01", nil, "deviceKinds", "須為集合，無資料時可省略")
+		return
+	}
+	for i, item := range a {
+		r := row(item)
+		id := Str(r, "id")
+		if r == nil || !ValidID(id) || c.kinds[id] != "" {
+			c.bad("V02", nil, fmt.Sprintf("deviceKinds[%d].id", i), "設備類別識別碼須為唯一的英數代號，且不可與內建類別相同")
+			continue
+		}
+		c.validateFields(r, r, "deviceKinds", "")
+		c.kinds[id] = Str(r, "base")
+	}
+}
+
+// Base returns the built-in kind a device kind behaves like, or "" when the
+// document does not define it.
+func Base(d Document, kind string) string {
+	c := newChecker(d)
+	c.deviceKinds()
+	return c.kinds[kind]
+}
+
+func (c *checker) base(device Row) string { return c.kinds[Str(device, "kind")] }
 
 func (c *checker) issue(code string, r Row, key, msg string, warning bool) {
 	id := Str(r, "id")
@@ -491,11 +543,12 @@ func Analyze(d Document) Report {
 	if d["schemaVersion"] != SchemaVersion {
 		c.bad("V01", nil, "schemaVersion", "只接受 "+SchemaVersion+"，舊檔請由開啟 YAML 升級")
 	}
-	allowed := map[string]bool{"machine": true, "schemaVersion": true}
+	allowed := map[string]bool{"machine": true, "schemaVersion": true, "deviceKinds": true}
 	for _, g := range Groups {
 		allowed[g] = true
 		c.register(g)
 	}
+	c.deviceKinds()
 	for k := range d {
 		if !allowed[k] {
 			c.bad("V01", nil, k, "未知的根層欄位")
@@ -621,6 +674,10 @@ func (c *checker) validateFields(parent, r Row, group, prefix string) {
 					c.bad(code, parent, path, "空白或重複項目："+val)
 				}
 				seen[val] = true
+			}
+		case t == "deviceKind":
+			if c.kinds[s] == "" {
+				c.bad("V01", parent, path, "未知的設備類別："+s)
 			}
 		case strings.HasPrefix(t, "@"):
 			if c.groups[s] != t[1:] {

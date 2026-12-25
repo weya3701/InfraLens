@@ -141,6 +141,8 @@ DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disa
 
 **中央部署資源目錄**（`catalog_items`）：儲存庫與部署資源由管理員集中維護。機台文件的部署標籤只列出資源 ID，文件中的 `repositories`、`artifacts` 是快照：讀取或儲存草稿時依目錄重新帶入，標籤引用的資源已從目錄刪除時會自動移除；下單與上線時快照隨版本凍結。以文件建立草稿或登錄機台時，文件內的資源會併入目錄（內容相同視為同一項）；4.4 以前格式的草稿第一次讀取時同樣轉換。
 
+**自訂設備類別**（`device_kinds`）：內建類別以外的設備類別由管理員維護，每個類別指定基礎類型。機台文件的 `deviceKinds` 保存用到的類別定義：讀取或儲存草稿時以資料表的最新定義取代，類別已刪除時保留文件中的定義；下單與上線時隨版本凍結。
+
 讀取版本時會以正規化 JSON 重新計算 SHA-256 並與 `revisions.sha256` 比對，不符時拒絕讀取。資料庫內較舊格式的草稿與版本不改寫，讀取時才轉換為目前格式。
 
 ### API
@@ -171,6 +173,9 @@ DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disa
 | `GET /api/catalog` | 中央部署資源目錄：`repositories`、`artifacts` 與各資源的 `sources`；登入即可讀取 |
 | `PUT /api/catalog/{kind}/{id}` | 管理員：`kind` 為 `repositories` 或 `artifacts`，主體為該項欄位，建立或取代；驗證失敗回傳 422，ID 已被另一類使用回傳 409 |
 | `DELETE /api/catalog/{kind}/{id}` | 管理員：刪除目錄項目；仍有部署資源使用的儲存庫回傳 409 |
+| `GET /api/device-kinds` | 自訂設備類別清單（不含內建類別）；登入即可讀取 |
+| `PUT /api/device-kinds/{id}` | 管理員：`{"name","base"}` 建立或修改自訂類別，`base` 為 `server`、`switch` 或 `firewall` |
+| `DELETE /api/device-kinds/{id}` | 管理員：刪除自訂類別；已使用的文件保留快照中的定義 |
 
 離線模式下，`/api/status` 以外的端點回傳 503。
 
