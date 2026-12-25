@@ -1,0 +1,333 @@
+// Package model contains the offline file contract. It never contacts repositories.
+package model
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"go.yaml.in/yaml/v3"
+	"io"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+type Row = map[string]any
+type Document = map[string]any
+
+// Fields are shared with the metadata editor. ? makes a field optional,
+// @ denotes a typed reference, * a set, and | an enumeration.
+var Fields = map[string]string{
+	"machine":      "customer id state:planned|asBuilt ownerTeam verifiedBy? verifiedAt? evidence?",
+	"racks":        "name capacityU:int",
+	"devices":      "name kind:server|switch|firewall rackId?:@racks startU?:int heightU?:int cpuCores?:int ramGiB?:int diskGiB?:int os? gpu? model? serial?",
+	"ports":        "name deviceId:@devices mac? speedMbps?:int",
+	"links":        "portA:@ports portB:@ports",
+	"networks":     "name zone:external|dmz|internal cidr vlanId?:int gateway?",
+	"addresses":    "portId:@ports networkId:@networks ip",
+	"software":     "name kind:inHouse|thirdParty version deviceId:@devices runtime artifactIds:*artifacts features?:features enabledFeatures?:*keys deployAfter:*software healthCheck?:health",
+	"services":     "name softwareId:@software addressId:@addresses protocol:tcp|udp port:int",
+	"dependencies": "sourceId:@services targetId:@services",
+	"rules":        "firewallId:@devices src dst protocol:tcp|udp port:int action:allow|deny purpose serviceId?:@services",
+	"repositories": "type:oci|http|git base",
+	"artifacts":    "type:image|model|binary|config repositoryId:@repositories path version tag? revision? digest? target?",
+	"health":       "type:tcp|http|manual serviceId?:@services scheme?:http|https path? expectedStatus?:int expectation?",
+	"features":     "key artifactIds:*artifacts",
+}
+var Groups = []string{"racks", "devices", "ports", "links", "networks", "addresses", "software", "services", "dependencies", "rules", "repositories", "artifacts"}
+
+func init() {
+	for _, k := range Groups {
+		Fields[k] = "id " + Fields[k] + " ownerTeam? limitation? reference?"
+		if k != "rules" {
+			Fields[k] += " purpose?"
+		}
+	}
+}
+func Str(r Row, k string) string { v, _ := r[k].(string); return v }
+func list(r Row, k string) []any { v, _ := r[k].([]any); return v }
+func row(v any) Row              { r, _ := v.(Row); return r }
+func num(r Row, k string) int    { v, _ := r[k].(int); return v }
+func ids(r Row, k string) []string {
+	out := []string{}
+	for _, x := range list(r, k) {
+		if s, ok := x.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+func validNode(n *yaml.Node, depth int) bool {
+	if depth > 15 || n.Kind == yaml.AliasNode || n.Anchor != "" || n.Style&yaml.TaggedStyle != 0 || n.Tag == "!!merge" {
+		return false
+	}
+	for _, c := range n.Content {
+		if !validNode(c, depth+1) {
+			return false
+		}
+	}
+	return true
+}
+
+// Decode accepts exactly one document. A v3 migration never infers deployAfter.
+func Decode(data []byte) (Document, bool, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	var n yaml.Node
+	if dec.Decode(&n) != nil || !validNode(&n, 0) || dec.Decode(&yaml.Node{}) != io.EOF {
+		return nil, false, fmt.Errorf("請使用單份 YAML，不支援錨點、別名、標記或過深的巢狀資料")
+	}
+	var d Document
+	if err := n.Decode(&d); err != nil || d == nil {
+		return nil, false, fmt.Errorf("無法解析 YAML，請檢查欄位、縮排與重複鍵")
+	}
+	old := d["schemaVersion"] == "3.0"
+	if old {
+		for _, k := range []string{"repositories", "artifacts"} {
+			if _, ok := d[k]; ok {
+				return nil, false, fmt.Errorf("舊檔已有 %s，無法安全轉換", k)
+			}
+			d[k] = []any{}
+		}
+		d["schemaVersion"] = "4.0"
+		m := row(d["machine"])
+		if m == nil {
+			return nil, false, fmt.Errorf("缺少 machine")
+		}
+		m["state"] = "planned"
+		for _, k := range []string{"verifiedAt", "verifiedBy", "evidence"} {
+			delete(m, k)
+		}
+		for _, a := range list(d, "software") {
+			if r := row(a); r != nil {
+				for _, k := range []string{"artifactIds", "deployAfter"} {
+					if _, ok := r[k]; ok {
+						return nil, false, fmt.Errorf("舊檔欄位衝突 %s", k)
+					}
+					r[k] = []any{}
+				}
+			}
+		}
+	}
+	return d, old, nil
+}
+
+type Issue struct {
+	Code, ID, Path, Message string
+	Warning                 bool
+}
+type Report struct {
+	Issues   []Issue
+	Stages   [][]string
+	Cycles   [][]string
+	Blocked  []string
+	Required map[string][]string
+	Sources  map[string]string
+}
+
+func (r Report) Invalid() bool {
+	for _, e := range r.Issues {
+		if !e.Warning && e.Code != "V14" {
+			return true
+		}
+	}
+	return false
+}
+
+type checker struct {
+	Report
+	doc    Document
+	tables map[string][]Row
+	byID   map[string]Row
+	groups map[string]string
+}
+
+func (c *checker) issue(code string, r Row, key, msg string, warning bool) {
+	id := Str(r, "id")
+	if !identifier.MatchString(id) {
+		id = ""
+	}
+	if r != nil && c.doc["machine"] != nil && Str(row(c.doc["machine"]), "id") == Str(r, "id") && r["customer"] != nil {
+		id = "machine"
+	}
+	if strings.ContainsAny(msg, "@?#") || strings.Contains(msg, "://") {
+		msg = "欄位含無效值，內容已隱藏"
+	}
+	c.Issues = append(c.Issues, Issue{code, id, key, msg, warning})
+}
+func (c *checker) bad(code string, r Row, key, msg string)  { c.issue(code, r, key, msg, false) }
+func (c *checker) warn(code string, r Row, key, msg string) { c.issue(code, r, key, msg, true) }
+
+var identifier = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}$")
+
+func Analyze(d Document) Report {
+	c := &checker{doc: d, tables: map[string][]Row{}, byID: map[string]Row{}, groups: map[string]string{}}
+	c.Sources = map[string]string{}
+	c.Required = map[string][]string{}
+	c.Issues = []Issue{}
+	c.Stages = [][]string{}
+	if d["schemaVersion"] != "4.0" {
+		c.bad("V01", nil, "schemaVersion", "只接受 4.0，舊檔請由開啟 YAML 升級")
+	}
+	allowed := map[string]bool{"machine": true, "schemaVersion": true}
+	for _, g := range Groups {
+		allowed[g] = true
+		if _, ok := d[g].([]any); !ok {
+			c.bad("V01", nil, g, "須為集合，無資料時填 []")
+		}
+		for i, x := range list(d, g) {
+			r := row(x)
+			id := Str(r, "id")
+			if !identifier.MatchString(id) || c.groups[id] != "" || id == "machine" || id == "__proto__" || id == "constructor" {
+				c.bad("V02", r, fmt.Sprintf("%s[%d].id", g, i), "ID 須為唯一的英數代號，可用 . - _")
+				continue
+			}
+			c.tables[g] = append(c.tables[g], r)
+			c.byID[id] = r
+			c.groups[id] = g
+		}
+	}
+	for k := range d {
+		if !allowed[k] {
+			c.bad("V01", nil, k, "未知的根層欄位")
+		}
+	}
+	m := row(d["machine"])
+	if m == nil {
+		c.bad("V01", nil, "machine", "缺少機台資料")
+	} else {
+		c.validateFields(m, m, "machine", "")
+	}
+	for _, g := range Groups {
+		for _, r := range c.tables[g] {
+			c.validateFields(r, r, g, "")
+		}
+	}
+	if !c.Invalid() {
+		c.infrastructure()
+		c.resources()
+		c.plan()
+	}
+	if c.Invalid() {
+		c.Sources = map[string]string{}
+	}
+	sort.SliceStable(c.Issues, func(i, j int) bool {
+		a, b := c.Issues[i], c.Issues[j]
+		if a.Warning != b.Warning {
+			return !a.Warning
+		}
+		return a.ID+a.Path+a.Code < b.ID+b.Path+b.Code
+	})
+	return c.Report
+}
+
+var sensitive = regexp.MustCompile("(?i)(://[^/ ]+@|[?&](token|apikey|api_key|password|secret|access_token)=|-----BEGIN [A-Z ]*PRIVATE KEY-----|^(bearer |password[:=]|token[:=]|javascript:|<script))")
+
+func (c *checker) validateFields(parent, r Row, group, prefix string) {
+	known := map[string]bool{}
+	for _, def := range strings.Fields(Fields[group]) {
+		field, t, _ := strings.Cut(def, ":")
+		key := strings.TrimSuffix(field, "?")
+		known[key] = true
+		path := prefix + key
+		x, ok := r[key]
+		if !ok && field != key {
+			continue
+		}
+		if x == nil && group == "devices" && (key == "cpuCores" || key == "diskGiB" || key == "ramGiB" || key == "os") {
+			continue
+		}
+		err := func(msg string) {
+			code := "V01"
+			if group == "health" || t == "health" {
+				code = "V15"
+			}
+			if key == "port" {
+				code = "V08"
+			}
+			if group == "artifacts" && key == "path" || group == "repositories" && key == "base" {
+				code = "V11"
+			}
+			c.bad(code, parent, path, msg)
+		}
+		s := Str(r, key)
+		if sensitive.MatchString(s) {
+			code := "V11"
+			if group == "health" {
+				code = "V15"
+			}
+			c.bad(code, parent, path, "請移除疑似機密或指令")
+			continue
+		}
+		switch {
+		case t == "int":
+			// JSON is decoded using UseNumber. Restrict integers to a safe UI range.
+			if a, yes := x.(json.Number); yes {
+				n, e := a.Int64()
+				if e == nil && n > 0 && n <= 2147483647 {
+					r[key] = int(n)
+				}
+			}
+			if num(r, key) < 1 || num(r, key) > 2147483647 {
+				err("須為正整數")
+			}
+		case t == "health":
+			if h := row(x); h != nil {
+				c.validateFields(parent, h, t, path+".")
+			} else {
+				err("須為檢查物件")
+			}
+		case t == "features" || strings.HasPrefix(t, "*"):
+			a, yes := x.([]any)
+			if !yes {
+				err("須為陣列")
+				continue
+			}
+			seen := map[string]bool{}
+			for i, item := range a {
+				val, _ := item.(string)
+				if t == "features" {
+					ft := row(item)
+					if ft == nil {
+						err("功能格式錯誤")
+						continue
+					}
+					val = Str(ft, "key")
+					c.validateFields(parent, ft, t, fmt.Sprintf("%s[%d].", path, i))
+				} else if t != "*keys" && c.groups[val] != t[1:] {
+					code := "V10"
+					if key == "deployAfter" {
+						code = "V13"
+					}
+					c.bad(code, parent, path, "引用不存在或類型錯誤："+val)
+				}
+				if val == "" || seen[val] {
+					code := "V12"
+					if key == "deployAfter" {
+						code = "V13"
+					}
+					c.bad(code, parent, path, "空白或重複項目："+val)
+				}
+				seen[val] = true
+			}
+		case strings.HasPrefix(t, "@"):
+			if c.groups[s] != t[1:] {
+				code := "V02"
+				if group == "artifacts" || key == "serviceId" || key == "softwareId" {
+					code = "V10"
+				}
+				c.bad(code, parent, path, "找不到對應的 "+t[1:]+"："+s)
+			}
+		default:
+			if strings.TrimSpace(s) == "" {
+				err("請填入非空白文字")
+			} else if t != "" && !strings.Contains("|"+t+"|", "|"+s+"|") || t != "" && strings.Contains(s, "|") {
+				err("允許值 " + t)
+			}
+		}
+	}
+	for k := range r {
+		if !known[k] {
+			c.bad("V01", parent, prefix+k, "未知欄位")
+		}
+	}
+}

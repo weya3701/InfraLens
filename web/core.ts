@@ -1,0 +1,219 @@
+export type Row = Record<string, any>;
+export type Doc = { machine: Row; schemaVersion: string } & Record<string, any>;
+export type Issue = {
+  ID: string;
+  Code: string;
+  Path: string;
+  Message: string;
+  Warning: boolean;
+};
+export type Report = {
+  Issues: Issue[];
+  Stages: string[][];
+  Cycles: string[][] | null;
+  Blocked: string[] | null;
+  Required: Record<string, string[]>;
+  Sources: Record<string, string>;
+};
+export type Result = {
+  doc: Doc;
+  report: Report;
+  legacy: boolean;
+  yaml: string;
+};
+export const groups: Record<string, string> = {
+  machine: "機台",
+  racks: "機櫃",
+  devices: "設備",
+  ports: "實體埠",
+  links: "接線",
+  networks: "網段",
+  addresses: "IP 位址",
+  software: "軟體安裝",
+  services: "服務",
+  dependencies: "服務呼叫",
+  rules: "防火牆規則",
+  repositories: "儲存庫",
+  artifacts: "部署資源",
+};
+export const views: Record<string, string> = {
+  overview: "總覽",
+  physical: "實體",
+  network: "網路",
+  security: "資安",
+  "deployment-topology": "部署配置",
+  "deployment-sequence": "部署順序",
+  application: "應用",
+};
+export const topology = "deployment-topology",
+  sequence = "deployment-sequence";
+export const names: Record<string, string> = {
+  id: "識別碼",
+  name: "名稱",
+  customer: "客戶",
+  state: "文件狀態",
+  ownerTeam: "負責團隊",
+  verifiedBy: "核對人",
+  verifiedAt: "核對時間",
+  evidence: "核對依據",
+  capacityU: "容量 U",
+  kind: "類別",
+  rackId: "機櫃",
+  startU: "起始 U",
+  heightU: "高度 U",
+  cpuCores: "CPU 核心",
+  ramGiB: "記憶體 GiB",
+  diskGiB: "磁碟 GiB",
+  os: "作業系統",
+  gpu: "GPU",
+  model: "型號",
+  serial: "序號",
+  deviceId: "設備",
+  mac: "MAC 位址",
+  speedMbps: "速率 Mbps",
+  portA: "接線埠 A",
+  portB: "接線埠 B",
+  zone: "區域",
+  cidr: "網段 CIDR",
+  vlanId: "VLAN",
+  gateway: "閘道",
+  portId: "實體埠",
+  networkId: "網段",
+  ip: "IPv4",
+  version: "版本",
+  runtime: "執行環境",
+  artifactIds: "必要資源",
+  features: "版本功能",
+  enabledFeatures: "啟用功能",
+  deployAfter: "等待下列安裝完成",
+  healthCheck: "部署核對",
+  softwareId: "安裝實例",
+  addressId: "監聽位址",
+  protocol: "協定",
+  port: "埠號",
+  sourceId: "呼叫端",
+  targetId: "被呼叫端",
+  firewallId: "防火牆",
+  src: "來源",
+  dst: "目的",
+  action: "動作",
+  purpose: "用途",
+  serviceId: "服務端點",
+  type: "類型",
+  base: "來源位置",
+  repositoryId: "儲存庫",
+  path: "路徑",
+  tag: "標籤",
+  revision: "修訂",
+  digest: "Digest",
+  target: "部署目的路徑",
+  scheme: "通訊協定",
+  expectedStatus: "預期狀態碼",
+  expectation: "通過條件",
+  key: "功能名稱",
+  limitation: "調整限制",
+  reference: "工單 / 文件",
+};
+export const terms: Record<string, string> = {
+  planned: "規劃稿",
+  asBuilt: "已核對現況",
+  server: "主機",
+  switch: "交換器",
+  firewall: "防火牆",
+  internal: "內網",
+  dmz: "DMZ",
+  external: "外網",
+  thirdParty: "第三方",
+  inHouse: "自研",
+  allow: "允許",
+  deny: "拒絕",
+};
+export const byId = (a: Row, b: Row) =>
+  a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+export const schema: {
+  groups: string[];
+  fields: Record<string, string>;
+  version: string;
+} = { groups: [], fields: {}, version: "" };
+export function defs(g: string) {
+  return schema.fields[g].split(" ").map((def) => {
+    const [key, t = ""] = def.split(":");
+    return { k: key.replace("?", ""), optional: key.endsWith("?"), t };
+  });
+}
+export function blank(g: string) {
+  const row: Row = {};
+  for (const { k, t, optional } of defs(g))
+    if (!optional)
+      row[k] = t.startsWith("*") ? [] : t.includes("|") ? t.split("|")[0] : "";
+  return row;
+}
+export function index(d: Doc) {
+  const rows: Record<string, Row> = Object.create(null),
+    types: Record<string, string> = Object.create(null);
+  for (const g of schema.groups)
+    for (const r of d[g]) {
+      rows[r.id] = r;
+      types[r.id] = g;
+    }
+  rows.machine = d.machine;
+  types.machine = "machine";
+  function label(id: string): string {
+    const r = rows[id];
+    if (!r) return id;
+    switch (types[id]) {
+      case "machine":
+        return r.customer + " / " + r.id;
+      case "links":
+        return label(r.portA) + " — " + label(r.portB);
+      case "ports":
+        return rows[r.deviceId].name + " / " + r.name;
+      case "rules":
+        return (
+          r.action.toUpperCase() +
+          " · " +
+          r.protocol.toUpperCase() +
+          " " +
+          r.port
+        );
+      case "dependencies":
+        return label(r.sourceId) + " → " + label(r.targetId);
+      case "software":
+        return r.name + " " + r.version;
+      case "addresses":
+        return r.ip;
+      default:
+        return r.name || id;
+    }
+  }
+  return { rows, types, label };
+}
+export async function request(url: string, input: string): Promise<Result> {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "X-InfraLens": "1" },
+    body: input,
+  });
+  const data = await res.json();
+  if (!data.doc)
+    throw new Error(
+      data.error ||
+        data.report.Issues.filter((i: Issue) => !i.Warning)
+          .map((i: Issue) => [i.Code, i.ID, i.Path, i.Message].join(" "))
+          .join("\n"),
+    );
+  for (const g of schema.groups) data.doc[g].sort(byId);
+  return data;
+}
+export function download(blob: Blob, name: string) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+export function stem(d: Doc) {
+  return (d.machine.customer + "-" + d.machine.id)
+    .replace(/[^\p{Letter}\p{Number}_-]/gu, "_")
+    .slice(0, 100);
+}

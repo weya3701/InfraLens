@@ -1,0 +1,171 @@
+import { test, expect, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { unzipSync } from "fflate";
+const button = (p: Page, name: string) =>
+  p.getByRole("button", { name, exact: true });
+const apply = (p: Page) => button(p, "套用變更").click();
+test.beforeEach(async ({ page: p }) => {
+  await p.goto("/");
+  await expect(p.locator(".paper")).toContainText("Inference 2.3.1");
+});
+test("overview, wiring, policy, sequence and all seven uncropped exports", async ({
+  page: p,
+}) => {
+  await expect(p.locator(".paper")).toContainText("2 條線");
+  await button(p, "實體").click();
+  await expect(p.locator(".paper")).toContainText("剩餘 4U");
+  await button(p, "網路").click();
+  await expect(p.locator(".paper")).toContainText("10.20.0.11");
+  await button(p, "資安").click();
+  await expect(p.locator(".paper")).toContainText("NET-27");
+  await button(p, "部署").click();
+  await expect(p.locator(".paper")).toContainText("m01-r7");
+  await button(p, "順序").click();
+  await expect(p.locator(".paper")).toContainText("階段 3");
+  await button(p, "應用").click();
+  await expect(p.locator(".paper")).toContainText("5432");
+  await button(p, "匯出").click();
+  const pending = p.waitForEvent("download");
+  await p.getByText("全部視圖 ZIP", { exact: false }).click();
+  const dl = await pending;
+  expect(dl.suggestedFilename()).toBe("ACME-M01-views.zip");
+  const files = unzipSync(readFileSync(await dl.path()));
+  expect(Object.keys(files)).toHaveLength(7);
+  for (const name of [
+    "overview",
+    "physical",
+    "network",
+    "security",
+    "application",
+    "deployment-topology",
+    "deployment-sequence",
+  ]) {
+    const a = files["ACME-M01-" + name + ".png"];
+    expect(new DataView(a.buffer, a.byteOffset).getUint32(16)).toBe(1840);
+    expect(a.length).toBeGreaterThan(20000);
+  }
+});
+test("edit installation, disable Detect, save and reopen, reject broken input", async ({
+  page: p,
+}) => {
+  await button(p, "編輯軟體安裝").click();
+  await p.locator("[name=version]").fill("2.3.2");
+  await p.getByLabel("Detect", { exact: true }).uncheck();
+  await apply(p);
+  await expect(p.locator(".state")).toHaveText("規劃稿");
+  await button(p, "部署").click();
+  await expect(p.locator(".paper")).toContainText("2.3.2");
+  await expect(p.locator(".paper")).not.toContainText("obj.onnx");
+  const pending = p.waitForEvent("download");
+  await p.getByText("儲存 YAML", { exact: false }).click();
+  const dl = await pending;
+  const saved = readFileSync(await dl.path());
+  expect(saved.toString()).toContain("obj.onnx");
+  expect(saved.toString()).not.toContain("verifiedAt");
+  await button(p, "確認已保存").click();
+  const picker = p.locator("input[type=file]");
+  await picker.setInputFiles({
+    name: "edited.yaml",
+    mimeType: "text/plain",
+    buffer: saved,
+  });
+  await expect(p.locator(".status")).toContainText("edited.yaml");
+  await picker.setInputFiles({
+    name: "invalid.yaml",
+    mimeType: "text/plain",
+    buffer: Buffer.from("schemaVersion: '1.0'"),
+  });
+  await expect(p.locator("dialog")).toContainText("V01");
+  await expect(p.locator(".paper")).toContainText("2.3.2");
+});
+test("new standalone host and referenced deletion protection", async ({
+  page: p,
+}) => {
+  await p.getByTitle("APP-01", { exact: true }).click();
+  p.on("dialog", (d) => d.accept());
+  await p.getByTitle("刪除").click();
+  await expect(p.locator("dialog")).toContainText("deviceId");
+  await button(p, "關閉").click();
+  await button(p, "新增機台").click();
+  for (const [k, v] of Object.entries({
+    customer: "新竹",
+    id: "M02",
+    ownerTeam: "維運",
+  }))
+    await p.locator("[name=" + k + "]").fill(v);
+  await apply(p);
+  await p.getByTitle("新增設備").click();
+  await p.locator("[name=name]").fill("獨立主機");
+  await apply(p);
+  await expect(p.locator(".paper")).toContainText("獨立主機");
+  await expect(p.locator(".paper")).not.toContainText("APP-01");
+});
+test("v3 migration requires reviewing each software instance", async ({
+  page: p,
+}) => {
+  await p.locator("input[type=file]").setInputFiles("examples/legacy-v3.yaml");
+  await expect(p.locator(".preview button")).toHaveCount(3);
+  for (let i = 0; i < 3; i++) {
+    await p.locator(".preview button").first().click();
+    await apply(p);
+  }
+  await expect(p.locator(".state")).toHaveText("規劃稿");
+  await expect(p.locator(".paper")).toContainText("Orders");
+});
+test("cyclic deployment allows draft only", async ({ page: p }) => {
+  await p.getByTitle("PostgreSQL 16").click();
+  await button(p, "編輯軟體安裝").click();
+  await p.getByLabel("Inference 2.3.1 (infer)").check();
+  await apply(p);
+  await button(p, "部署").click();
+  await button(p, "順序").click();
+  await expect(p.locator(".paper")).toContainText("下游受阻");
+  await button(p, "匯出").click();
+  await expect(p.locator(".menu button").first()).toBeDisabled();
+  await expect(p.locator(".menu button").last()).toBeDisabled();
+  await expect(p.getByText("儲存 YAML", { exact: false })).toBeEnabled();
+});
+
+test("failed PNG stops batch and permits retry without affecting YAML", async ({
+  page: p,
+}) => {
+  await p.evaluate(() => {
+    const encode = HTMLCanvasElement.prototype.toBlob;
+    let count = 0;
+    HTMLCanvasElement.prototype.toBlob = function (callback, ...args) {
+      if (++count === 3) {
+        callback(null);
+        return;
+      }
+      encode.call(this, callback, ...args);
+    };
+  });
+  const downloads: string[] = [];
+  p.on("download", (d) => downloads.push(d.suggestedFilename()));
+  await button(p, "匯出").click();
+  await p.getByText("全部視圖 ZIP", { exact: false }).click();
+  await expect(p.locator(".toast")).toContainText("網路 匯出失敗");
+  expect(downloads).toHaveLength(0);
+  await button(p, "匯出").click();
+  await p.getByText("全部視圖 ZIP", { exact: false }).click();
+  await expect.poll(() => downloads.length).toBe(1);
+  await button(p, "儲存 YAML").click();
+  await expect.poll(() => downloads.length).toBe(2);
+});
+test("cancel switching, preserve changed port and flag rule mismatch", async ({
+  page: p,
+}) => {
+  await p.locator(".entry").getByText("Gateway", { exact: true }).click();
+  await button(p, "編輯服務").click();
+  await p.locator("[name=port]").fill("8443");
+  await apply(p);
+  await p.getByTitle("關閉文件").click();
+  await button(p, "取消").click();
+  await button(p, "資安").click();
+  const paper = p.locator(".paper");
+  await expect(paper).toContainText("443");
+  await expect(paper).toContainText("8443");
+  await expect(paper).toContainText("不符");
+  await button(p, "網路").click();
+  await expect(paper).toContainText("3 條");
+});

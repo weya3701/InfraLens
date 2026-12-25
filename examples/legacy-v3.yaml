@@ -1,0 +1,62 @@
+schemaVersion: "3.0"
+machine:
+  customer: ACME
+  id: M01
+  state: asBuilt
+  ownerTeam: ops
+  verifiedBy: ops-1
+  verifiedAt: "2026-12-20T10:00:00+08:00"
+  evidence: CHG-07
+racks: [{id: r1, name: Rack-01, capacityU: 8}]
+devices:
+  - {id: h, kind: server, name: APP-01, rackId: r1, startU: 2, heightU: 2,
+     cpuCores: 16, ramGiB: 64, diskGiB: 2048, os: Linux}
+  - {id: sw, kind: switch, name: SW-01, rackId: r1, startU: 7, heightU: 1}
+  - {id: fw, kind: firewall, name: FW-01, rackId: r1, startU: 8, heightU: 1}
+ports:
+  - {id: e0, deviceId: h, name: eth0}
+  - {id: e1, deviceId: h, name: eth1}
+  - {id: g1, deviceId: sw, name: Gi1}
+  - {id: g2, deviceId: sw, name: Gi2}
+  - {id: g3, deviceId: sw, name: Gi3}
+  - {id: lan, deviceId: fw, name: LAN}
+links:
+  - {id: l1, portA: e0, portB: g1}
+  - {id: l2, portA: e1, portB: g2}
+  - {id: l3, portA: lan, portB: g3}
+networks:
+  - {id: n1, name: DMZ, zone: dmz, cidr: 10.20.0.0/24}
+  - {id: n2, name: LAN, zone: internal, cidr: 10.30.0.0/24}
+addresses:
+  - {id: a0, portId: e0, networkId: n1, ip: 10.20.0.11}
+  - {id: a1, portId: e1, networkId: n2, ip: 10.30.0.11}
+software:
+  - {id: nginx, name: Nginx, kind: thirdParty, version: "1.26",
+     deviceId: h, runtime: native}
+  - {id: orders, name: Orders, kind: inHouse, version: "2.3.1",
+     deviceId: h, runtime: Docker, ownerTeam: dev}
+  - {id: pg, name: PostgreSQL, kind: thirdParty, version: "16",
+     deviceId: h, runtime: native}
+services:
+  - {id: web, name: Web, softwareId: nginx, addressId: a0,
+     protocol: tcp, port: 443}
+  - {id: api, name: API, softwareId: orders, addressId: a1,
+     protocol: tcp, port: 8080}
+  - {id: db, name: DB, softwareId: pg, addressId: a1,
+     protocol: tcp, port: 5432}
+dependencies:
+  - {id: d1, sourceId: web, targetId: api}
+  - {id: d2, sourceId: api, targetId: db}
+rules:
+  - id: rule1
+    firewallId: fw
+    src: 192.0.2.0/24
+    dst: 10.20.0.11
+    protocol: tcp
+    port: 443
+    action: allow
+    serviceId: web
+    ownerTeam: net
+    purpose: "Partner web access"
+    limitation: "Notify partner before port changes"
+    reference: NET-27

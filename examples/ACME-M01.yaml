@@ -1,0 +1,114 @@
+schemaVersion: "4.0"
+machine:
+  customer: ACME
+  id: M01
+  state: asBuilt
+  ownerTeam: ops
+  verifiedBy: ops-1
+  verifiedAt: "2026-12-20T10:00:00+08:00"
+  evidence: CHG-07
+racks: [{id: r1, name: Rack-01, capacityU: 8}]
+devices:
+  - {id: h, kind: server, name: APP-01, rackId: r1, startU: 2, heightU: 2,
+     cpuCores: 16, ramGiB: 64, diskGiB: 2048, os: Linux, gpu: "1 GPU"}
+  - {id: sw, kind: switch, name: SW-01, rackId: r1, startU: 7, heightU: 1}
+  - {id: fw, kind: firewall, name: FW-01, rackId: r1, startU: 8, heightU: 1}
+ports:
+  - {id: e0, deviceId: h, name: eth0}
+  - {id: e1, deviceId: h, name: eth1}
+  - {id: g1, deviceId: sw, name: Gi1}
+  - {id: g2, deviceId: sw, name: Gi2}
+  - {id: g3, deviceId: sw, name: Gi3}
+  - {id: lan, deviceId: fw, name: LAN}
+links:
+  - {id: l1, portA: e0, portB: g1}
+  - {id: l2, portA: e1, portB: g2}
+  - {id: l3, portA: lan, portB: g3}
+networks:
+  - {id: n1, name: DMZ, zone: dmz, cidr: 10.20.0.0/24}
+  - {id: n2, name: LAN, zone: internal, cidr: 10.30.0.0/24}
+addresses:
+  - {id: a0, portId: e0, networkId: n1, ip: 10.20.0.11}
+  - {id: a1, portId: e1, networkId: n2, ip: 10.30.0.11}
+repositories:
+  - {id: reg, type: oci, base: registry.example.com}
+  - {id: models, type: http, base: "https://models.example.com"}
+  - {id: gitOps, type: git, base: "https://git.example.com/ops/config.git"}
+artifacts:
+  - {id: aPg, type: image, repositoryId: reg, path: base/postgres,
+     version: "16", tag: "16"}
+  - {id: aRedis, type: image, repositoryId: reg, path: base/redis,
+     version: "7.2", tag: "7.2"}
+  - {id: aGate, type: image, repositoryId: reg, path: edge/gateway,
+     version: "1.5", tag: "1.5"}
+  - {id: aInfer, type: image, repositoryId: reg, path: ai/infer,
+     version: "2.3.1", tag: "2.3.1"}
+  - {id: aOCR, type: model, repositoryId: models, path: ocr/4.1/text.onnx,
+     version: "4.1", target: /models/text.onnx}
+  - {id: aDetect, type: model, repositoryId: models, path: detect/3.2/obj.onnx,
+     version: "3.2", target: /models/obj.onnx}
+  - {id: aCfg, type: config, repositoryId: gitOps, path: m01/infer.yaml,
+     version: "7", revision: m01-r7, target: /etc/ai/infer.yaml}
+software:
+  - id: pg
+    name: PostgreSQL
+    kind: thirdParty
+    version: "16"
+    deviceId: h
+    runtime: Docker
+    artifactIds: [aPg]
+    deployAfter: []
+    healthCheck: {type: tcp, serviceId: db}
+  - id: redis
+    name: Redis
+    kind: thirdParty
+    version: "7.2"
+    deviceId: h
+    runtime: Docker
+    artifactIds: [aRedis]
+    deployAfter: []
+    healthCheck: {type: tcp, serviceId: cache}
+  - id: infer
+    name: Inference
+    kind: inHouse
+    version: "2.3.1"
+    deviceId: h
+    runtime: Docker
+    ownerTeam: dev
+    artifactIds: [aInfer, aCfg]
+    features:
+      - {key: OCR, artifactIds: [aOCR]}
+      - {key: Detect, artifactIds: [aDetect]}
+      - {key: Barcode, artifactIds: []}
+    enabledFeatures: [OCR, Detect]
+    deployAfter: [pg, redis]
+    healthCheck: {type: http, serviceId: api, scheme: http,
+      path: /health, expectedStatus: 200}
+  - id: gate
+    name: Gateway
+    kind: thirdParty
+    version: "1.5"
+    deviceId: h
+    runtime: Docker
+    artifactIds: [aGate]
+    deployAfter: [infer]
+    healthCheck: {type: http, serviceId: web, scheme: https,
+      path: /ready, expectedStatus: 200}
+services:
+  - {id: web, name: Gateway, softwareId: gate, addressId: a0,
+     protocol: tcp, port: 443}
+  - {id: api, name: Inference, softwareId: infer, addressId: a1,
+     protocol: tcp, port: 8080}
+  - {id: db, name: DB, softwareId: pg, addressId: a1,
+     protocol: tcp, port: 5432}
+  - {id: cache, name: Cache, softwareId: redis, addressId: a1,
+     protocol: tcp, port: 6379}
+dependencies:
+  - {id: d1, sourceId: web, targetId: api}
+  - {id: d2, sourceId: api, targetId: db}
+  - {id: d3, sourceId: api, targetId: cache}
+rules:
+  - {id: rule1, firewallId: fw, src: 192.0.2.0/24, dst: 10.20.0.11,
+     protocol: tcp, port: 443, action: allow, serviceId: web, ownerTeam: net,
+     purpose: "Partner web access", reference: NET-27,
+     limitation: "Notify partner before port changes"}
