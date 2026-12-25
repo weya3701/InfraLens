@@ -135,6 +135,8 @@ DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disa
 
 上線檢查：本批項目須為已安裝；設備須有機位、型號與序號；所在機櫃須已上線或在本批內；已上線設備的前置安裝不可位於未上線設備；有部署循環時不能下單或上線。接線或服務呼叫連到未上線設備、已上線設備缺少型號或序號只會提醒。
 
+**退回規劃與刪除**：已上線的機台不能刪除，須先由核准者「退回規劃」（填寫原因，寫入稽核 `machine.unpublish`）清除線上版本；版本紀錄保留，退回前開啟的草稿不能再上線。尚無線上版的機台可由管理員刪除，實際上是設定 `machines.archived_at` 封存，並寫入稽核 `machine.delete`；刪除後同客戶同代號可重新登錄。
+
 草稿建立後若線上版已被其他草稿更新，上線會回傳 409，須由目前線上版重新建立草稿；逐物件合併尚未實作。
 
 讀取版本時會以正規化 JSON 重新計算 SHA-256 並與 `revisions.sha256` 比對，不符時拒絕讀取。資料庫內較舊格式的草稿與版本不改寫，讀取時才轉換為目前格式。
@@ -156,6 +158,8 @@ DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disa
 | `GET /api/machines` | 機台清單，含線上版本與開啟中的草稿數 |
 | `POST /api/machines` | 管理員：`{"customer","code","doc"?,"title"?}` 建立機台，客戶不存在時一併建立；附 `doc` 時同一筆交易建立第一份草稿並於回應的 `draft` 傳回；重複回傳 409 |
 | `GET /api/machines/{id}` | 機台、開啟中的草稿與版本紀錄 |
+| `DELETE /api/machines/{id}` | 管理員：刪除尚無線上版的機台（封存，開啟中的草稿一併關閉）；已上線回傳 409 |
+| `POST /api/machines/{id}/unpublish` | 核准者：`{"reason"}` 退回規劃，清除線上版本（版本紀錄保留）；未上線回傳 409 |
 | `POST /api/machines/{id}/drafts` | `{"title","doc"?}` 建立草稿；未給 `doc` 時從線上版本複製，沒有線上版本則回傳 400 |
 | `GET /api/drafts/{id}` | 草稿最新一次儲存的內容與 `saveNo` |
 | `PUT /api/drafts/{id}` | `{"saveNo","doc"}` 儲存。序號不是最新回傳 409 與 `current`（他人最新內容）；驗證失敗回傳 422 與 `report`。兩者都不寫入 |
