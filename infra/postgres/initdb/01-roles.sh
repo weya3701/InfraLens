@@ -11,24 +11,16 @@ set -euo pipefail
 psql -v ON_ERROR_STOP=1 \
   --username "$POSTGRES_USER" \
   --dbname "$POSTGRES_DB" \
-  -v db="$POSTGRES_DB" \
   -v owner_pw="$INFRALENS_OWNER_PASSWORD" \
   -v app_pw="$INFRALENS_APP_PASSWORD" <<'SQL'
 CREATE ROLE infralens_owner LOGIN PASSWORD :'owner_pw';
 CREATE ROLE infralens_app   LOGIN PASSWORD :'app_pw';
-
-ALTER DATABASE :"db" OWNER TO infralens_owner;
-REVOKE ALL ON DATABASE :"db" FROM PUBLIC;
-GRANT CONNECT, TEMPORARY ON DATABASE :"db" TO infralens_app;
-
-ALTER SCHEMA public OWNER TO infralens_owner;
-REVOKE ALL ON SCHEMA public FROM PUBLIC;
-GRANT USAGE ON SCHEMA public TO infralens_app;
-
--- 服務帳號不需要的能力一律關閉
 ALTER ROLE infralens_app SET statement_timeout = '30s';
 ALTER ROLE infralens_app SET search_path = public;
 ALTER ROLE infralens_owner SET search_path = public;
 SQL
+
+psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \
+  -v db="$POSTGRES_DB" -f /infralens/shared/database-privileges.sql
 
 echo "infralens: 已建立 infralens_owner 與 infralens_app"

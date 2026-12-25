@@ -42,3 +42,7 @@ db-psql:
 
 db-backup:
 	infra/scripts/db.sh backup
+
+.PHONY: db-gotest
+db-gotest: web
+	infra/scripts/db.sh gotest

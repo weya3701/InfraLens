@@ -59,16 +59,16 @@
 
 ## 資料庫（開發中）
 
-多人編輯與凍版功能將改以 PostgreSQL 18 保存資料。目前已提供 Docker 建置的資料庫與資料表，服務尚未連線，離線 YAML 模式不受影響。建置、啟動與腳本說明見 [infra/README.md](infra/README.md)。
+多人編輯與凍版功能將改以 PostgreSQL 18 保存資料。設定 `DATABASE_URL`（或 `-database-url`）後，程式啟動時會連線並檢查資料表版本，另提供 `/api/*` 管理機台與草稿；未設定時維持離線 YAML 模式。目前介面尚未改用資料庫。建置、啟動、API 與腳本說明見 [infra/README.md](infra/README.md)。
 
 ```sh
-infra/scripts/db.sh up
-infra/scripts/db.sh test
+infra/scripts/db.sh up                          # 啟動資料庫並印出 DATABASE_URL
+DATABASE_URL='<上一步印出的連線字串>' ./bin/infralens
 ```
 
 ## 從原始碼建置
 
-開發環境使用 Go 1.24.6、Node.js 24 和 npm 11。第一次安裝依賴需要套件來源。前端產物由 Go embed 讀取，請先建置前端。
+開發環境使用 Go 1.25 以上、Node.js 24 和 npm 11。第一次安裝依賴需要套件來源。前端產物由 Go embed 讀取，請先建置前端。
 
 ```sh
 npm ci

@@ -2,7 +2,7 @@
 
 以 Docker 建置開發用 PostgreSQL 18，依「InfraLens 資料庫層設計」文件的方案 A（管理資訊放關聯表，機台內容以整份 JSONB 快照保存）。
 
-目前只建好資料庫與資料表，Go 服務尚未連線。未設定 `DATABASE_URL` 時，InfraLens 維持現有的離線 YAML 模式。
+Go 服務設定 `DATABASE_URL` 後會連線並提供 `/api/*`；未設定時維持現有的離線 YAML 模式。前端介面尚未改用資料庫。
 
 ## 需求
 
@@ -31,6 +31,7 @@ infra/scripts/db.sh test   # 煙霧測試：草稿儲存、上線、跨機台引
 | `psql [app\|owner\|super]` | 開啟互動式 psql，預設使用服務帳號 |
 | `migrate` | 套用 `postgres/migrations` 中尚未執行的 SQL |
 | `test` | 執行 `postgres/tests/smoke.sql`，全部在交易內執行後回滾 |
+| `gotest [參數]` | 重建 `infralens_test` 資料庫、套用 migration，再執行 `go test ./...`（含資料庫整合測試） |
 | `url` | 顯示服務用的 `DATABASE_URL` |
 | `backup` | 以 `pg_dump -Fc` 備份至 `infra/backups/` |
 | `restore <檔案>` | 以備份檔覆蓋資料庫，需輸入 yes 確認 |
@@ -47,7 +48,8 @@ infra/
 ├── postgres/
 │   ├── postgresql.conf         # 開發環境設定（UTC、SCRAM、鎖等待逾時、慢查詢日誌）
 │   ├── initdb/01-roles.sh      # 第一次初始化時建立 infralens_owner、infralens_app
-│   ├── migrations/             # 依檔名順序套用的資料表定義
+│   ├── migrations/             # 依檔名順序套用的資料表定義（Go 程式也會內嵌，用來檢查版本）
+│   ├── shared/                 # initdb 與測試資料庫共用的權限設定
 │   └── tests/smoke.sql         # 煙霧測試
 └── scripts/db.sh               # 建置、啟動、升級、備份與還原
 ```
@@ -69,6 +71,34 @@ infra/
 - 檔名格式為 `NNNN_說明.sql`，依字母順序套用，每個檔案在一筆交易內完成。
 - 已套用的版本與檔案 SHA-256 記錄在 `infralens_meta.schema_migrations`。修改已套用的檔案時，`migrate` 會拒絕執行，請新增檔案。
 - 設計文件預計日後改用 tern，並把 SQL 內嵌在執行檔，由 `infralens migrate` 執行。屆時這些檔案可直接搬移沿用。
+
+## Go 服務連線
+
+```sh
+infra/scripts/db.sh up                      # 最後一行印出 DATABASE_URL
+make build
+DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disable' ./bin/infralens
+```
+
+- 也可用 `-database-url` 參數。啟動時以 `infralens_app` 連線，並比對 `infralens_meta.schema_migrations` 的最新版本與程式內嵌的 migration。資料庫落後時拒絕啟動並提示執行 `migrate`；服務不會自動升級資料表。
+- 尚未實作登入。操作者暫時記為啟動程式的本機使用者（`users.subject = local|<使用者名稱>`），程式仍只接受 loopback 位址。
+- SQL 與交易集中在 `internal/store`，`internal/model` 維持純驗證。寫入前會以 `model.Analyze` 驗證文件，並以資料表的客戶名稱與機台代號覆寫文件中的 `machine.customer`、`machine.id`。
+
+### API
+
+所有寫入請求須帶 `X-InfraLens: 1` 標頭，主體上限 4 MiB。
+
+| 方法與路徑 | 說明 |
+| --- | --- |
+| `GET /api/status` | `{"database": true/false}`，離線模式也可呼叫 |
+| `GET /api/machines` | 機台清單，含線上版本與開啟中的草稿數 |
+| `POST /api/machines` | `{"customer","code"}` 建立機台，客戶不存在時一併建立；重複回傳 409 |
+| `GET /api/machines/{id}` | 機台與開啟中的草稿 |
+| `POST /api/machines/{id}/drafts` | `{"title","doc"?}` 建立草稿；未給 `doc` 時從線上版本複製，沒有線上版本則回傳 400 |
+| `GET /api/drafts/{id}` | 草稿最新一次儲存的內容與 `saveNo` |
+| `PUT /api/drafts/{id}` | `{"saveNo","doc"}` 儲存。序號不是最新回傳 409 與 `current`（他人最新內容）；驗證失敗回傳 422 與 `report`。兩者都不寫入 |
+
+離線模式下，`/api/status` 以外的端點回傳 503。
 
 ## 注意事項
 

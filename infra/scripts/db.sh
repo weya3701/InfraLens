@@ -74,7 +74,7 @@ psql_as() {
     *) die "未知帳號：$who（可用 owner、app、super）" ;;
   esac
   compose exec -T -e PGPASSWORD="$pw" "$SERVICE" \
-    psql -h 127.0.0.1 -U "$user" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 "$@"
+    psql -h 127.0.0.1 -U "$user" -d "${TARGET_DB:-$POSTGRES_DB}" -v ON_ERROR_STOP=1 "$@"
 }
 
 confirm() {
@@ -136,6 +136,9 @@ CREATE TABLE IF NOT EXISTS infralens_meta.schema_migrations (
   sha256 text NOT NULL,
   applied_at timestamptz NOT NULL DEFAULT now()
 );
+-- 服務啟動時以 infralens_app 檢查結構版本
+GRANT USAGE ON SCHEMA infralens_meta TO infralens_app;
+GRANT SELECT ON infralens_meta.schema_migrations TO infralens_app;
 SQL
   local applied file version sum recorded count=0
   applied="$(psql_as owner -X -q -A -t -F '|' -c "SELECT version, sha256 FROM infralens_meta.schema_migrations")"
@@ -161,6 +164,26 @@ cmd_test() {
   require_docker; load_env
   log "執行煙霧測試"
   psql_as super -X -f /infralens/tests/smoke.sql
+}
+
+# 建立全新的 infralens_test 資料庫、套用 migration，再執行 Go 測試（含資料庫整合測試）
+cmd_gotest() {
+  require_docker; load_env
+  local test_db=infralens_test
+  compose up -d "$SERVICE" >/dev/null
+  wait_healthy
+  log "重建測試資料庫 $test_db"
+  psql_as super -X -q \
+    -c "DROP DATABASE IF EXISTS $test_db WITH (FORCE)" \
+    -c "CREATE DATABASE $test_db OWNER infralens_owner"
+  TARGET_DB=$test_db psql_as super -X -q -v db="$test_db" -f /infralens/shared/database-privileges.sql
+  TARGET_DB=$test_db cmd_migrate
+  log "執行 go test"
+  (
+    cd "$INFRA_DIR/.."
+    INFRALENS_TEST_DATABASE_URL="postgres://infralens_app:${INFRALENS_APP_PASSWORD}@127.0.0.1:${POSTGRES_PORT}/${test_db}?sslmode=disable" \
+      go test "$@" ./...
+  )
 }
 
 cmd_url() {
@@ -212,6 +235,7 @@ usage() {
   psql [app|owner|super]  開啟互動式 psql（預設 app）
   migrate            套用 postgres/migrations 中尚未執行的 SQL
   test               執行煙霧測試（交易內執行並回滾）
+  gotest [參數]      重建 infralens_test 資料庫並執行 go test（參數轉給 go test）
   url                顯示服務用的 DATABASE_URL
   backup             以 pg_dump 備份至 infra/backups/
   restore <檔案>     以備份檔覆蓋資料庫
@@ -222,7 +246,7 @@ EOF
 main() {
   local cmd="${1:-help}"; shift || true
   case "$cmd" in
-    up|down|status|logs|psql|migrate|test|url|backup|restore|reset) "cmd_$cmd" "$@" ;;
+    up|down|status|logs|psql|migrate|test|gotest|url|backup|restore|reset) "cmd_$cmd" "$@" ;;
     help|-h|--help) usage ;;
     *) usage; exit 1 ;;
   esac
