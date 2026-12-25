@@ -1,14 +1,14 @@
-# InfraLens 完整架構機台樣版（格式 4.3）
+# InfraLens 完整架構機台樣版（格式 4.4）
 #
 # 兩座機櫃、防火牆與雙核心交換器、四台主機、外網／DMZ／內網三個網段，
-# 涵蓋所有資料類別：接線、IP、儲存庫、資源標籤、部署資源、軟體安裝（含版本功能與
+# 涵蓋所有資料類別：接線、IP、儲存庫、部署資源、部署標籤、軟體安裝（含版本功能與
 # 跨設備前置）、服務、服務呼叫與防火牆規則。所有機櫃與設備皆為「規劃中」，
 # 可直接登錄後下單凍版，再依到貨與安裝分批上線。
 #
 # 使用前請替換：客戶與機台代號、型號、IP 位址、儲存庫網址與 digest。
 # digest 為示意值，不對應任何實際檔案。序號請在設備到貨後填寫。
 # 註解只保存在此檔；在 InfraLens 另存後不會保留。
-schemaVersion: "4.3"
+schemaVersion: "4.4"
 machine:
   customer: 範本客戶
   id: TPL-01
@@ -21,21 +21,26 @@ racks:
 
 devices:
   - {id: fw1, kind: firewall, name: FW-01, status: planned, rackId: rackA, startU: 12, heightU: 1,
-     model: FG-200F, ownerTeam: net, purpose: 對外邊界與 DMZ／內網區隔}
+     model: FG-200F, ownerTeam: net, purpose: 對外邊界與 DMZ／內網區隔,
+     resourceLabelIds: [fwRuleset]}
   - {id: sw1, kind: switch, name: SW-CORE-01, status: planned, rackId: rackA, startU: 10, heightU: 1,
      model: C9300-48T, ownerTeam: net, purpose: DMZ 交換}
   - {id: sw2, kind: switch, name: SW-CORE-02, status: planned, rackId: rackA, startU: 9, heightU: 1,
      model: C9300-48T, ownerTeam: net, purpose: 內網交換}
   - {id: app1, kind: server, name: APP-01, status: planned, rackId: rackB, startU: 20, heightU: 2,
-     cpuCores: 32, ramGiB: 128, diskGiB: 1920, os: Ubuntu 24.04, model: R660}
+     cpuCores: 32, ramGiB: 128, diskGiB: 1920, os: Ubuntu 24.04, model: R660,
+     resourceLabelIds: [redisImage, gatewayImageApp1]}
   - {id: app2, kind: server, name: APP-02, status: planned, rackId: rackB, startU: 17, heightU: 2,
-     cpuCores: 32, ramGiB: 128, diskGiB: 1920, os: Ubuntu 24.04, model: R660}
+     cpuCores: 32, ramGiB: 128, diskGiB: 1920, os: Ubuntu 24.04, model: R660,
+     resourceLabelIds: [gatewayImageApp2]}
   - {id: gpu1, kind: server, name: GPU-01, status: planned, rackId: rackB, startU: 10, heightU: 4,
      cpuCores: 64, ramGiB: 512, diskGiB: 3840, os: Ubuntu 24.04, gpu: 4 × L40S, model: R760xa,
-     ownerTeam: ai}
+     ownerTeam: ai,
+     resourceLabelIds: [inferImage, inferConfig, ocrModel, detectModel]}
   - {id: db1, kind: server, name: DB-01, status: planned, rackId: rackB, startU: 5, heightU: 2,
      cpuCores: 32, ramGiB: 256, diskGiB: 7680, os: Ubuntu 24.04, model: R760,
-     limitation: 資料磁碟擴充需停機}
+     limitation: 資料磁碟擴充需停機,
+     resourceLabelIds: [pgImage, backupBin]}
 
 ports:
   - {id: fwWan, deviceId: fw1, name: WAN, speedMbps: 1000}
@@ -94,43 +99,43 @@ repositories:
 
 # 資源標籤屬於設備；同一部署資源可掛上多台設備的標籤（見 Gateway 映像）。
 resourceLabels:
-  - {id: pgImage, deviceId: db1, name: PostgreSQL 映像}
-  - {id: backupBin, deviceId: db1, name: 備份程式}
-  - {id: redisImage, deviceId: app1, name: Redis 映像}
-  - {id: gatewayImageApp1, deviceId: app1, name: Gateway 映像}
-  - {id: gatewayImageApp2, deviceId: app2, name: Gateway 映像}
-  - {id: inferImage, deviceId: gpu1, name: Inference 映像}
-  - {id: inferConfig, deviceId: gpu1, name: Inference 設定}
-  - {id: ocrModel, deviceId: gpu1, name: OCR 模型}
-  - {id: detectModel, deviceId: gpu1, name: Detect 模型}
-  - {id: fwRuleset, deviceId: fw1, name: 防火牆規則集}
+  - {id: pgImage, name: PostgreSQL 映像, artifactIds: [aPg]}
+  - {id: backupBin, name: 備份程式, artifactIds: [aBackup]}
+  - {id: redisImage, name: Redis 映像, artifactIds: [aRedis]}
+  - {id: gatewayImageApp1, name: Gateway 映像, artifactIds: [aGate]}
+  - {id: gatewayImageApp2, name: Gateway 映像, artifactIds: [aGate]}
+  - {id: inferImage, name: Inference 映像, artifactIds: [aInfer]}
+  - {id: inferConfig, name: Inference 設定, artifactIds: [aInferCfg]}
+  - {id: ocrModel, name: OCR 模型, artifactIds: [aOCR]}
+  - {id: detectModel, name: Detect 模型, artifactIds: [aDetect]}
+  - {id: fwRuleset, name: 防火牆規則集, artifactIds: [aFwRules]}
 
 artifacts:
-  - {id: aPg, type: image, repositoryId: registry, resourceLabelIds: [pgImage],
+  - {id: aPg, type: image, repositoryId: registry,
      path: base/postgres, version: "16.4", tag: "16.4",
      digest: "sha256:623611627fb62f4b64e1614c3000f67ecfd37636f37e38cea30c970af2a86304"}
-  - {id: aRedis, type: image, repositoryId: registry, resourceLabelIds: [redisImage],
+  - {id: aRedis, type: image, repositoryId: registry,
      path: base/redis, version: "7.2.5", tag: "7.2.5",
      digest: "sha256:df16c07087fac933cd5f83e89efe7f2d4ee4ec520305d02ad1a5a0b1fab13b57"}
-  - {id: aGate, type: image, repositoryId: registry, resourceLabelIds: [gatewayImageApp1, gatewayImageApp2],
+  - {id: aGate, type: image, repositoryId: registry,
      path: edge/gateway, version: "1.6.0", tag: "1.6.0",
      digest: "sha256:852091c24e16470370d4b37e9ae9cdccb72b0b2634c46746b9fa38e0ac10524b"}
-  - {id: aInfer, type: image, repositoryId: registry, resourceLabelIds: [inferImage],
+  - {id: aInfer, type: image, repositoryId: registry,
      path: ai/infer, version: "3.0.0", tag: "3.0.0",
      digest: "sha256:f25780202ae1909792547b61ba6a8c75fe6171f805c8ff6508b85f6e21ac956c"}
-  - {id: aOCR, type: model, repositoryId: modelStore, resourceLabelIds: [ocrModel],
+  - {id: aOCR, type: model, repositoryId: modelStore,
      path: ocr/5.0/text.onnx, version: "5.0", target: /models/text.onnx,
      digest: "sha256:3977ded3567618c05005c44b55816f00f0daa2c1639be4eb9edb361f9e562b1a"}
-  - {id: aDetect, type: model, repositoryId: modelStore, resourceLabelIds: [detectModel],
+  - {id: aDetect, type: model, repositoryId: modelStore,
      path: detect/4.0/obj.onnx, version: "4.0", target: /models/obj.onnx,
      digest: "sha256:be5bda6ad9ce73a15d2fd536cc3cd79cdc71ce644d592b53201f51d571133417"}
-  - {id: aInferCfg, type: config, repositoryId: gitOps, resourceLabelIds: [inferConfig],
+  - {id: aInferCfg, type: config, repositoryId: gitOps,
      path: tpl-01/infer.yaml, version: "1", revision: tpl-01-r1, target: /etc/ai/infer.yaml,
      digest: "sha256:eb0f0470ff9a34dbe3b3c5ea16fe6b951834f4a13f5706ea6e1daeacf976595b"}
-  - {id: aBackup, type: binary, repositoryId: fileStore, resourceLabelIds: [backupBin],
+  - {id: aBackup, type: binary, repositoryId: fileStore,
      path: pgbackrest/2.54/pgbackrest, version: "2.54", target: /usr/local/bin/pgbackrest,
      digest: "sha256:9209c2e98ca3ba25eb220b1140b7fed2e0f516acce221ee50f6b162af3984d08"}
-  - {id: aFwRules, type: config, repositoryId: gitOps, resourceLabelIds: [fwRuleset],
+  - {id: aFwRules, type: config, repositoryId: gitOps,
      path: tpl-01/fw-rules.conf, version: "1", revision: tpl-01-r1, target: /config/rules.conf,
      digest: "sha256:4b5f27607753956b8f60bd587002d8751f2c81c0f83df89b20d1c214a9878be8"}
 
@@ -172,9 +177,12 @@ software:
     ownerTeam: ai
     resourceLabelIds: [inferImage, inferConfig]
     features:
-      - {key: OCR, resourceLabelIds: [ocrModel]}
-      - {key: Detect, resourceLabelIds: [detectModel]}
-      - {key: Barcode, resourceLabelIds: []}
+      - {key: OCR,
+     resourceLabelIds: [ocrModel]}
+      - {key: Detect,
+     resourceLabelIds: [detectModel]}
+      - {key: Barcode,
+     resourceLabelIds: []}
     enabledFeatures: [OCR, Detect]
     deployAfter: [pg, redis]
     healthCheck: {type: http, serviceId: svcApi, scheme: http, path: /health, expectedStatus: 200}

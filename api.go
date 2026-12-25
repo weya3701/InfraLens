@@ -122,7 +122,7 @@ func storeError(w http.ResponseWriter, err error) {
 	case errors.Is(err, store.ErrNotFound):
 		apiError(w, 404, err.Error())
 	case errors.Is(err, store.ErrExists), errors.Is(err, store.ErrClosed), errors.Is(err, store.ErrStaleBase),
-		errors.Is(err, store.ErrMachineLive), errors.Is(err, store.ErrMachineNotLive):
+		errors.Is(err, store.ErrMachineLive), errors.Is(err, store.ErrMachineNotLive), errors.Is(err, store.ErrInUse):
 		apiError(w, 409, err.Error())
 	case errors.Is(err, store.ErrNoBase):
 		apiError(w, 400, err.Error())
@@ -498,6 +498,36 @@ func (a *dbAPI) handler() http.Handler {
 			return
 		}
 		writeJSON(w, map[bool]int{true: 200, false: 201}[req.DryRun], res)
+	}))
+	// --- 中央部署資源目錄 ---
+	mux.HandleFunc("GET /api/catalog", a.auth(func(w http.ResponseWriter, r *http.Request, actor store.Actor) {
+		c, err := a.store.GetCatalog(r.Context(), actor)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, 200, c)
+	}))
+	mux.HandleFunc("PUT /api/catalog/{kind}/{id}", a.auth(func(w http.ResponseWriter, r *http.Request, actor store.Actor) {
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			apiError(w, 400, "請求格式錯誤或過大")
+			return
+		}
+		item, err := a.store.PutCatalogItem(r.Context(), actor, r.PathValue("kind"), r.PathValue("id"), body)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, 200, item)
+	}))
+	mux.HandleFunc("DELETE /api/catalog/{kind}/{id}", a.auth(func(w http.ResponseWriter, r *http.Request, actor store.Actor) {
+		if err := a.store.DeleteCatalogItem(r.Context(), actor, r.PathValue("kind"), r.PathValue("id")); err != nil {
+			storeError(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{})
 	}))
 	mux.HandleFunc("GET /api/revisions/{id}", a.authID(func(w http.ResponseWriter, r *http.Request, actor store.Actor, id string) {
 		rev, err := a.store.GetRevision(r.Context(), actor, id)

@@ -836,7 +836,11 @@ export function diagram(data: Result, v: string, opts: Options = {}) {
               repo.type === "oci" && a.tag ? "tag " + a.tag : "",
             ),
             [
-              "標籤  " + (a.resourceLabelIds.map(label).join(", ") || "未設定"),
+              "標籤  " +
+                (d.resourceLabels
+                  .filter((l: Row) => l.artifactIds.includes(id))
+                  .map((l: Row) => l.name)
+                  .join(", ") || "未設定"),
               ...src,
               a.target ? "→  " + a.target : "",
               !a.digest

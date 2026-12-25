@@ -8,12 +8,13 @@ import (
 	"go.yaml.in/yaml/v3"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
 
 // SchemaVersion is the document format this build writes.
-const SchemaVersion = "4.3"
+const SchemaVersion = "4.4"
 
 type Row = map[string]any
 type Document = map[string]any
@@ -23,7 +24,7 @@ type Document = map[string]any
 var Fields = map[string]string{
 	"machine":        "customer id state:planned|asBuilt ownerTeam verifiedBy? verifiedAt? evidence?",
 	"racks":          "name capacityU:int status:planned|ordered|delivered|installed|live",
-	"devices":        "name kind:server|switch|firewall status:planned|ordered|delivered|installed|live rackId?:@racks startU?:int heightU?:int cpuCores?:int ramGiB?:int diskGiB?:int os? gpu? model? serial?",
+	"devices":        "name kind:server|switch|firewall status:planned|ordered|delivered|installed|live rackId?:@racks startU?:int heightU?:int cpuCores?:int ramGiB?:int diskGiB?:int os? gpu? model? serial? resourceLabelIds?:*resourceLabels",
 	"ports":          "name deviceId:@devices mac? speedMbps?:int",
 	"links":          "portA:@ports portB:@ports",
 	"networks":       "name zone:external|dmz|internal cidr vlanId?:int gateway?",
@@ -33,8 +34,8 @@ var Fields = map[string]string{
 	"dependencies":   "sourceId:@services targetId:@services",
 	"rules":          "firewallId:@devices src dst protocol:tcp|udp port:int action:allow|deny purpose serviceId?:@services",
 	"repositories":   "type:oci|http|git base",
-	"resourceLabels": "name deviceId?:@devices",
-	"artifacts":      "type:image|model|binary|config repositoryId:@repositories resourceLabelIds:*resourceLabels path version tag? revision? digest? target?",
+	"resourceLabels": "name artifactIds:*artifacts",
+	"artifacts":      "type:image|model|binary|config repositoryId:@repositories path version tag? revision? digest? target?",
 	"health":         "type:tcp|http|manual serviceId?:@services scheme?:http|https path? expectedStatus?:int expectation?",
 	"features":       "key resourceLabelIds:*resourceLabels",
 }
@@ -132,7 +133,61 @@ func Upgrade(d Document) (Document, bool, error) {
 	if d["schemaVersion"] == "4.2" {
 		migrateStatus(d)
 	}
+	if d["schemaVersion"] == "4.3" {
+		if err := migrateDeploymentLabels(d); err != nil {
+			return nil, false, err
+		}
+	}
 	return d, old, nil
+}
+
+// Legacy reports whether a stored or submitted document predates the central
+// resource catalog (4.4), so its embedded resources must be imported.
+func Legacy(d Document) bool {
+	v, _ := d["schemaVersion"].(string)
+	return v != SchemaVersion
+}
+
+// 4.3 → 4.4: resources move to the central catalog. A label now lists its
+// resources instead of each resource listing its labels, belongs to the
+// machine rather than one device, and devices carry the labels they use.
+// The embedded repositories and artifacts stay as the resource snapshot.
+func migrateDeploymentLabels(d Document) error {
+	members := map[string][]any{}
+	for _, x := range list(d, "artifacts") {
+		a := row(x)
+		if a == nil {
+			continue
+		}
+		for _, label := range ids(a, "resourceLabelIds") {
+			members[label] = append(members[label], Str(a, "id"))
+		}
+		delete(a, "resourceLabelIds")
+	}
+	devices := map[string]Row{}
+	for _, x := range list(d, "devices") {
+		if r := row(x); r != nil {
+			devices[Str(r, "id")] = r
+		}
+	}
+	for _, x := range list(d, "resourceLabels") {
+		label := row(x)
+		if label == nil {
+			return fmt.Errorf("舊檔資源標籤格式錯誤")
+		}
+		if _, exists := label["artifactIds"]; exists {
+			return fmt.Errorf("4.3 舊檔標籤已有 artifactIds，無法安全轉換")
+		}
+		id := Str(label, "id")
+		label["artifactIds"] = append([]any{}, members[id]...)
+		if dev := devices[Str(label, "deviceId")]; dev != nil {
+			refs, _ := dev["resourceLabelIds"].([]any)
+			dev["resourceLabelIds"] = append(refs, id)
+		}
+		delete(label, "deviceId")
+	}
+	d["schemaVersion"] = "4.4"
+	return nil
 }
 
 // Keep resource matching intact while giving each consuming device its own
@@ -370,32 +425,76 @@ func (c *checker) warn(code string, r Row, key, msg string) { c.issue(code, r, k
 
 var identifier = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}$")
 
-func Analyze(d Document) Report {
+func newChecker(d Document) *checker {
 	c := &checker{doc: d, tables: map[string][]Row{}, byID: map[string]Row{}, groups: map[string]string{}}
 	c.Sources = map[string]string{}
 	c.Required = map[string][]string{}
 	c.Issues = []Issue{}
 	c.Stages = [][]string{}
+	return c
+}
+
+// register indexes one collection by ID; IDs are unique across collections.
+func (c *checker) register(g string) {
+	if _, ok := c.doc[g].([]any); !ok {
+		c.bad("V01", nil, g, "須為集合，無資料時填 []")
+	}
+	for i, x := range list(c.doc, g) {
+		r := row(x)
+		id := Str(r, "id")
+		if !identifier.MatchString(id) || c.groups[id] != "" || id == "machine" || id == "__proto__" || id == "constructor" {
+			c.bad("V02", r, fmt.Sprintf("%s[%d].id", g, i), "ID 須為唯一的英數代號，可用 . - _")
+			continue
+		}
+		c.tables[g] = append(c.tables[g], r)
+		c.byID[id] = r
+		c.groups[id] = g
+	}
+}
+
+// ValidID reports whether id is a valid object or catalog identifier.
+func ValidID(id string) bool {
+	return identifier.MatchString(id) && id != "machine" && id != "__proto__" && id != "constructor"
+}
+
+// CatalogGroups are the collections managed in the central resource catalog.
+var CatalogGroups = []string{"repositories", "artifacts"}
+
+// CheckCatalog validates central catalog entries with the same field, source
+// and path rules as a document. Report.Sources holds each artifact's source.
+func CheckCatalog(repositories, artifacts []Row) Report {
+	d := Document{}
+	for g, rows := range map[string][]Row{"repositories": repositories, "artifacts": artifacts} {
+		a := make([]any, len(rows))
+		for i, r := range rows {
+			a[i] = r
+		}
+		d[g] = a
+	}
+	c := newChecker(d)
+	for _, g := range CatalogGroups {
+		c.register(g)
+	}
+	for _, g := range CatalogGroups {
+		for _, r := range c.tables[g] {
+			c.validateFields(r, r, g, "")
+		}
+	}
+	if !c.Invalid() {
+		c.catalog()
+	}
+	return c.Report
+}
+
+func Analyze(d Document) Report {
+	c := newChecker(d)
 	if d["schemaVersion"] != SchemaVersion {
 		c.bad("V01", nil, "schemaVersion", "只接受 "+SchemaVersion+"，舊檔請由開啟 YAML 升級")
 	}
 	allowed := map[string]bool{"machine": true, "schemaVersion": true}
 	for _, g := range Groups {
 		allowed[g] = true
-		if _, ok := d[g].([]any); !ok {
-			c.bad("V01", nil, g, "須為集合，無資料時填 []")
-		}
-		for i, x := range list(d, g) {
-			r := row(x)
-			id := Str(r, "id")
-			if !identifier.MatchString(id) || c.groups[id] != "" || id == "machine" || id == "__proto__" || id == "constructor" {
-				c.bad("V02", r, fmt.Sprintf("%s[%d].id", g, i), "ID 須為唯一的英數代號，可用 . - _")
-				continue
-			}
-			c.tables[g] = append(c.tables[g], r)
-			c.byID[id] = r
-			c.groups[id] = g
-		}
+		c.register(g)
 	}
 	for k := range d {
 		if !allowed[k] {
@@ -511,8 +610,8 @@ func (c *checker) validateFields(parent, r Row, group, prefix string) {
 						code = "V13"
 					}
 					c.bad(code, parent, path, "引用不存在或類型錯誤："+val)
-				} else if t == "*resourceLabels" && c.groups[Str(parent, "id")] == "software" && Str(c.byID[val], "deviceId") != Str(parent, "deviceId") {
-					c.bad("V10", parent, path, "資源標籤不屬於此設備："+val)
+				} else if t == "*resourceLabels" && c.groups[Str(parent, "id")] == "software" && !slices.Contains(ids(c.byID[Str(parent, "deviceId")], "resourceLabelIds"), val) {
+					c.bad("V10", parent, path, "部署標籤未掛在此設備："+Str(c.byID[val], "name"))
 				}
 				if val == "" || seen[val] {
 					code := "V12"

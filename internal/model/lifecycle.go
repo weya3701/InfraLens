@@ -37,7 +37,7 @@ func migrateStatus(d Document) {
 			}
 		}
 	}
-	d["schemaVersion"] = SchemaVersion
+	d["schemaVersion"] = "4.3"
 }
 
 // lifecycle holds the rules that need only the document itself.

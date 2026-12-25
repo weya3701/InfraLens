@@ -113,7 +113,7 @@ func (s *Store) GetRevision(ctx context.Context, actor Actor, id string) (Revisi
 
 // lockForLifecycle locks the machine first, then the draft, the same order
 // every lifecycle operation uses, so concurrent activations serialize.
-func lockForLifecycle(ctx context.Context, tx pgx.Tx, draftID string, saveNo int) (draftState, *string, error) {
+func lockForLifecycle(ctx context.Context, tx pgx.Tx, userID, draftID string, saveNo int) (draftState, *string, error) {
 	var machineID string
 	if err := tx.QueryRow(ctx, `SELECT machine_id FROM drafts WHERE id = $1`, draftID).Scan(&machineID); err != nil {
 		return draftState{}, nil, notFound(err)
@@ -122,7 +122,7 @@ func lockForLifecycle(ctx context.Context, tx pgx.Tx, draftID string, saveNo int
 	if err := tx.QueryRow(ctx, `SELECT live_revision_id FROM machines WHERE id = $1 FOR UPDATE`, machineID).Scan(&live); err != nil {
 		return draftState{}, nil, err
 	}
-	st, err := lockDraft(ctx, tx, draftID, saveNo)
+	st, err := lockDraft(ctx, tx, userID, draftID, saveNo)
 	return st, live, err
 }
 
@@ -184,7 +184,7 @@ func (s *Store) Order(ctx context.Context, actor Actor, draftID string, saveNo i
 		return OrderResult{}, err
 	}
 	userID := actor.ID
-	st, _, err := lockForLifecycle(ctx, tx, draftID, saveNo)
+	st, _, err := lockForLifecycle(ctx, tx, userID, draftID, saveNo)
 	if err != nil {
 		return OrderResult{}, err
 	}
@@ -216,7 +216,7 @@ func (s *Store) Order(ctx context.Context, actor Actor, draftID string, saveNo i
 	}); err != nil {
 		return OrderResult{}, err
 	}
-	d, err := getDraft(ctx, tx, draftID)
+	d, err := getDraft(ctx, tx, userID, draftID)
 	if err != nil {
 		return OrderResult{}, err
 	}
@@ -298,7 +298,7 @@ func (s *Store) Activate(ctx context.Context, actor Actor, draftID string, in Ac
 		return ActivationResult{}, err
 	}
 	userID := actor.ID
-	st, live, err := lockForLifecycle(ctx, tx, draftID, in.SaveNo)
+	st, live, err := lockForLifecycle(ctx, tx, userID, draftID, in.SaveNo)
 	if err != nil {
 		return ActivationResult{}, err
 	}

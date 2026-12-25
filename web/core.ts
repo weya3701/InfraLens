@@ -34,7 +34,7 @@ export const groups: Record<string, string> = {
   dependencies: "服務呼叫",
   rules: "防火牆規則",
   repositories: "儲存庫",
-  resourceLabels: "資源標籤",
+  resourceLabels: "部署標籤",
   artifacts: "部署資源",
 };
 export const views: Record<string, string> = {
@@ -83,7 +83,8 @@ export const names: Record<string, string> = {
   ip: "IPv4",
   version: "版本",
   runtime: "執行環境",
-  resourceLabelIds: "資源標籤",
+  resourceLabelIds: "部署標籤",
+  artifactIds: "部署資源",
   features: "版本功能",
   enabledFeatures: "啟用功能",
   deployAfter: "等待下列安裝完成",
@@ -161,6 +162,50 @@ export const terms: Record<string, string> = {
 };
 export const byId = (a: Row, b: Row) =>
   a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+/** Groups that mirror the central resource catalog; read-only in documents. */
+export const catalogGroups = ["repositories", "artifacts"];
+/**
+ * The central resource catalog, loaded in database mode. Offline, the
+ * document's own resource snapshot is the only source of resources.
+ */
+export const catalog: {
+  enabled: boolean;
+  repositories: Row[];
+  artifacts: Row[];
+  sources: Record<string, string>;
+} = { enabled: false, repositories: [], artifacts: [], sources: {} };
+/** Artifacts that may be added to a label: the catalog, else the snapshot. */
+export function availableArtifacts(d: Doc): Row[] {
+  if (!catalog.enabled) return d.artifacts;
+  const ids = new Set(catalog.artifacts.map((a) => a.id));
+  return [
+    ...catalog.artifacts,
+    ...d.artifacts.filter((a: Row) => !ids.has(a.id)),
+  ];
+}
+/**
+ * In database mode, fills the document's repositories and artifacts with the
+ * catalog entries its labels list, as the server does when saving.
+ */
+export function withResources(d: Doc): Doc {
+  if (!catalog.enabled) return d;
+  const arts = new Map<string, Row>();
+  for (const a of catalog.artifacts) arts.set(a.id, a);
+  for (const a of d.artifacts) if (!arts.has(a.id)) arts.set(a.id, a);
+  const repos = new Map<string, Row>();
+  for (const r of catalog.repositories) repos.set(r.id, r);
+  for (const r of d.repositories) if (!repos.has(r.id)) repos.set(r.id, r);
+  const wanted = new Set<string>();
+  for (const l of d.resourceLabels)
+    for (const id of l.artifactIds || []) if (arts.has(id)) wanted.add(id);
+  const artifacts = [...wanted].map((id) => arts.get(id)!).sort(byId);
+  const repoIds = new Set(artifacts.map((a) => a.repositoryId));
+  const repositories = [...repoIds]
+    .filter((id) => repos.has(id))
+    .map((id) => repos.get(id)!)
+    .sort(byId);
+  return { ...d, artifacts, repositories };
+}
 export const schema: {
   groups: string[];
   fields: Record<string, string>;
@@ -213,7 +258,7 @@ export function index(d: Doc) {
       case "software":
         return r.name + " " + r.version;
       case "resourceLabels":
-        return r.name + " · " + (r.deviceId ? label(r.deviceId) : "待指派設備");
+        return r.name;
       case "addresses":
         return r.ip;
       default:

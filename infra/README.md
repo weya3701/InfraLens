@@ -139,6 +139,8 @@ DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disa
 
 草稿建立後若線上版已被其他草稿更新，上線會回傳 409，須由目前線上版重新建立草稿；逐物件合併尚未實作。
 
+**中央部署資源目錄**（`catalog_items`）：儲存庫與部署資源由管理員集中維護。機台文件的部署標籤只列出資源 ID，文件中的 `repositories`、`artifacts` 是快照：讀取或儲存草稿時依目錄重新帶入，標籤引用的資源已從目錄刪除時會自動移除；下單與上線時快照隨版本凍結。以文件建立草稿或登錄機台時，文件內的資源會併入目錄（內容相同視為同一項）；4.4 以前格式的草稿第一次讀取時同樣轉換。
+
 讀取版本時會以正規化 JSON 重新計算 SHA-256 並與 `revisions.sha256` 比對，不符時拒絕讀取。資料庫內較舊格式的草稿與版本不改寫，讀取時才轉換為目前格式。
 
 ### API
@@ -166,6 +168,9 @@ DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disa
 | `POST /api/drafts/{id}/order` | `{"saveNo","orderRef","items","dryRun"}` 下單凍版。`dryRun` 只回傳 `issues`；正式執行回傳 201 與新的 `draft`、`revision`；未通過檢查回傳 422 |
 | `POST /api/drafts/{id}/activate` | `{"saveNo","items","verifiedBy","verifiedAt","evidence","dryRun"}` 上線。回傳 `issues` 與 `changes`（與下單基準的差異）；正式執行另回傳 `revision`、`machine`。草稿來源已過期回傳 409 |
 | `GET /api/revisions/{id}` | 讀取凍結版本（含校驗碼檢查） |
+| `GET /api/catalog` | 中央部署資源目錄：`repositories`、`artifacts` 與各資源的 `sources`；登入即可讀取 |
+| `PUT /api/catalog/{kind}/{id}` | 管理員：`kind` 為 `repositories` 或 `artifacts`，主體為該項欄位，建立或取代；驗證失敗回傳 422，ID 已被另一類使用回傳 409 |
+| `DELETE /api/catalog/{kind}/{id}` | 管理員：刪除目錄項目；仍有部署資源使用的儲存庫回傳 409 |
 
 離線模式下，`/api/status` 以外的端點回傳 503。
 

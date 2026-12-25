@@ -26,20 +26,28 @@ func invalid(msg string) error {
 // decode parses stored or submitted JSON and upgrades it to the current format.
 // Stored rows are never rewritten; older formats are converted when read.
 func decode(raw []byte) (model.Document, error) {
+	d, _, err := decodeDoc(raw)
+	return d, err
+}
+
+// decodeDoc is decode that also reports whether the document predates the
+// central resource catalog, so its embedded resources must be imported.
+func decodeDoc(raw []byte) (model.Document, bool, error) {
 	if len(raw) > MaxDocument {
-		return nil, invalid("文件超過 4 MiB")
+		return nil, false, invalid("文件超過 4 MiB")
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var d model.Document
 	if dec.Decode(&d) != nil || d == nil || dec.Decode(new(any)) != io.EOF {
-		return nil, invalid("文件格式錯誤")
+		return nil, false, invalid("文件格式錯誤")
 	}
+	legacy := model.Legacy(d)
 	d, _, err := model.Upgrade(d)
 	if err != nil {
-		return nil, invalid(err.Error())
+		return nil, false, invalid(err.Error())
 	}
-	return d, nil
+	return d, legacy, nil
 }
 
 // upgraded returns stored JSON in the current format for clients.

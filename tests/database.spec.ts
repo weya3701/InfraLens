@@ -436,3 +436,75 @@ test("delete a draft machine; a live machine must be taken back first", async ({
   await del.click();
   await expect(dialog.getByText(live)).toHaveCount(0);
 });
+
+test("admin maintains the central catalog; drafts pick resources and follow updates", async ({
+  page: p,
+}) => {
+  const stamp = Date.now();
+  const repo = "e2e-repo-" + stamp,
+    model = "e2e-model-" + stamp;
+  await createDraft(p, "E2E-catalog-" + stamp);
+
+  // 系統管理 → 部署資源：先建儲存庫，再建部署資源
+  await button(p, "系統管理").click();
+  const admin = p.locator("dialog[open]", { hasText: "系統管理" });
+  await admin.getByRole("button", { name: "部署資源", exact: true }).click();
+  await admin.getByRole("button", { name: /^儲存庫/ }).click();
+  await admin.getByRole("button", { name: "新增儲存庫" }).click();
+  await admin.locator('[name="catalog-id"]').fill(repo);
+  await admin.locator('[name="type"]').selectOption("http");
+  await admin
+    .locator('[name="base"]')
+    .fill("https://models-" + stamp + ".example.com");
+  await admin.getByRole("button", { name: "儲存", exact: true }).click();
+  await expect(admin.locator(".admin-table")).toContainText(repo);
+  await admin
+    .locator(".seg")
+    .last()
+    .getByRole("button", { name: /^部署資源/ })
+    .click();
+  await admin.getByRole("button", { name: "新增部署資源" }).click();
+  await admin.locator('[name="catalog-id"]').fill(model);
+  await admin.locator('[name="type"]').selectOption("model");
+  await admin.locator('[name="repositoryId"]').selectOption(repo);
+  await admin.locator('[name="path"]').fill("e2e/model.onnx");
+  await admin.locator('[name="version"]').fill("1.0");
+  await admin.locator('[name="target"]').fill("/models/e2e.onnx");
+  await admin.getByRole("button", { name: "儲存", exact: true }).click();
+  await expect(admin.locator(".admin-table")).toContainText(model);
+  await admin.getByLabel("關閉").click();
+
+  // 部署標籤從中央目錄挑選資源，儲存後帶入快照
+  const labels = p.locator(".catalog .group", { hasText: "部署標籤" });
+  await labels.getByRole("button", { name: /^部署標籤/ }).click();
+  await labels.getByTitle("OCR 模型", { exact: true }).click();
+  await button(p, "編輯部署標籤").click();
+  await p.getByLabel(new RegExp("^" + model + " 1\\.0")).check();
+  await button(p, "套用變更").click();
+  await button(p, "儲存草稿 *").click();
+  await expect(p.locator(".draft-badge")).toHaveText("首次建置 · 第 2 次儲存");
+  await button(p, "部署").click();
+  await expect(p.locator(".paper")).toContainText("e2e/model.onnx");
+
+  // 目錄更新後，重新開啟草稿即帶入最新內容
+  const put = await p.request.put("/api/catalog/artifacts/" + model, {
+    headers: { "X-InfraLens": "1" },
+    data: {
+      type: "model",
+      repositoryId: repo,
+      path: "e2e/model-v2.onnx",
+      version: "2.0",
+      target: "/models/e2e.onnx",
+    },
+  });
+  expect(put.ok()).toBe(true);
+  await p.reload();
+  await button(p, "部署").click();
+  await expect(p.locator(".paper")).toContainText("e2e/model-v2.onnx");
+
+  // 使用中的儲存庫不能刪除
+  const del = await p.request.delete("/api/catalog/repositories/" + repo, {
+    headers: { "X-InfraLens": "1" },
+  });
+  expect(del.status()).toBe(409);
+});

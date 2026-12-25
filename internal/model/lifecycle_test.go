@@ -59,6 +59,7 @@ func TestStatusMigration(t *testing.T) {
 	for _, r := range lifecycleRows(d) {
 		delete(r, "status")
 	}
+	downgrade43(d)
 	d["schemaVersion"] = "4.2"
 	if _, _, err := Upgrade(d); err != nil || status(Item(d, "h")) != "planned" {
 		t.Fatal("planned 4.2 should become planned", err)

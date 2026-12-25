@@ -66,6 +66,8 @@ import {
   statusTerms,
   lifecycle,
   progress,
+  catalogGroups,
+  withResources,
 } from "./core";
 import { type Edit, Modal, Editor, empty } from "./editor";
 import { diagram, exportImages } from "./diagram";
@@ -77,6 +79,7 @@ import {
   ApiError,
   db,
   draftFromHash,
+  loadCatalog,
   remoteOf,
   setDraftHash,
   when,
@@ -479,7 +482,7 @@ function App({
   }
   async function apply(value?: Row) {
     const { group: g, id, fresh } = edit || { group, id: sel, fresh: false };
-    const copy: Doc = fresh ? empty(value!) : structuredClone(d);
+    let copy: Doc = fresh ? empty(value!) : structuredClone(d);
     const deviceId = value?.deviceId || rows[id || ""]?.deviceId;
     if (g === "machine") copy.machine = value!;
     else if (!id) copy[g].push(value);
@@ -487,6 +490,17 @@ function App({
       copy[g] = copy[g].flatMap((a: Row) =>
         a.id !== id ? [a] : value ? [value] : [],
       );
+    // A label created from a device's panel is attached to that device.
+    if (g === "resourceLabels" && !id && edit?.deviceId)
+      copy.devices = copy.devices.map((a: Row) =>
+        a.id !== edit.deviceId
+          ? a
+          : {
+              ...a,
+              resourceLabelIds: [...(a.resourceLabelIds || []), value!.id],
+            },
+      );
+    copy = withResources(copy);
     const identityChanged =
       g === "machine" &&
       !fresh &&
@@ -600,19 +614,17 @@ function App({
         .join(" ")
         .toLowerCase()
         .includes(search.toLowerCase());
-    const children = (id: string, type: string) =>
-      d[type].filter((a: Row) => a.deviceId === id);
+    const children = (dev: Row) => [
+      ...d.software.filter((a: Row) => a.deviceId === dev.id),
+      ...(dev.resourceLabelIds || [])
+        .map((id: string) => rows[id])
+        .filter(Boolean),
+    ];
     const Icon = icons[g],
       arr: Row[] = d[g].filter(
         (a: Row) =>
-          (g !== "resourceLabels" || !a.deviceId) &&
-          (matches(a) ||
-            (g === "devices" &&
-              ["software", "resourceLabels"].some((type) =>
-                children(a.id, type).some(matches),
-              ))),
+          matches(a) || (g === "devices" && children(a).some(matches)),
       );
-    if (g === "resourceLabels" && !arr.length) return null;
     if (search && !arr.length) return null;
     const open = expanded.includes(g) || !!search;
     return (
@@ -627,10 +639,10 @@ function App({
           >
             <ChevronDown style={{ transform: open ? "" : "rotate(-90deg)" }} />
             <Icon />
-            {g === "resourceLabels" ? "待指派資源標籤" : groups[g]}
+            {groups[g]}
             <small>{arr.length}</small>
           </button>
-          {g !== "resourceLabels" && (
+          {!catalogGroups.includes(g) && (
             <button
               title={"新增" + groups[g]}
               onClick={() => openEditor({ group: g })}
@@ -976,35 +988,41 @@ function App({
                       <strong>{title}</strong>
                     </div>
                   </div>
-                  <div className="actions">
+                  {catalogGroups.includes(group) ? (
+                    <small className="hint">
+                      {groups[group]}由系統管理員在「系統管理 →
+                      部署資源」集中維護，此處為文件內的快照。
+                    </small>
+                  ) : (
+                    <div className="actions">
+                      <button
+                        className="outline grow"
+                        onClick={() => openEditor({ group, id: sel })}
+                      >
+                        <Edit3 />
+                        編輯{groups[group]}
+                      </button>
+                      {sel !== "machine" && (
+                        <button
+                          title="刪除"
+                          onClick={() => {
+                            if (confirm("確定刪除 " + title + "？"))
+                              apply().catch((e) => fail(String(e)));
+                          }}
+                        >
+                          <Trash2 />
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {group === "software" && selected.deviceId && (
                     <button
-                      className="outline grow"
-                      onClick={() => openEditor({ group, id: sel })}
+                      className="locate"
+                      onClick={() => pick(selected.deviceId)}
                     >
-                      <Edit3 />
-                      編輯{groups[group]}
+                      <Server /> 返回{label(selected.deviceId)}
                     </button>
-                    {sel !== "machine" && (
-                      <button
-                        title="刪除"
-                        onClick={() => {
-                          if (confirm("確定刪除 " + title + "？"))
-                            apply().catch((e) => fail(String(e)));
-                        }}
-                      >
-                        <Trash2 />
-                      </button>
-                    )}
-                  </div>
-                  {["software", "resourceLabels"].includes(group) &&
-                    selected.deviceId && (
-                      <button
-                        className="locate"
-                        onClick={() => pick(selected.deviceId)}
-                      >
-                        <Server /> 返回{label(selected.deviceId)}
-                      </button>
-                    )}
+                  )}
                   {group !== "machine" && destination[group] !== view && (
                     <small className="hint">
                       此視圖可能省略所選項目，請查看對應視圖。
@@ -1047,9 +1065,12 @@ function App({
                   {group === "devices" && (
                     <div className="device-management">
                       {["software", "resourceLabels"].map((type) => {
-                        const items: Row[] = d[type].filter(
-                          (a: Row) => a.deviceId === sel,
-                        );
+                        const items: Row[] =
+                          type === "software"
+                            ? d.software.filter((a: Row) => a.deviceId === sel)
+                            : (selected.resourceLabelIds || [])
+                                .map((id: string) => rows[id])
+                                .filter(Boolean);
                         return (
                           <section
                             key={type}
@@ -1081,13 +1102,17 @@ function App({
                                 </b>
                                 {type === "software"
                                   ? a.resourceLabelIds
-                                      .map((id: string) => rows[id].name)
-                                      .join("、") || "尚未選用資源標籤"
-                                  : a.id}
+                                      .map((id: string) => rows[id]?.name || id)
+                                      .join("、") || "尚未選用部署標籤"
+                                  : a.artifactIds.length + " 項部署資源"}
                               </button>
                             ))}
                             {!items.length && (
-                              <small>尚無{groups[type]}，可按加號新增。</small>
+                              <small>
+                                {type === "resourceLabels"
+                                  ? "尚未掛上部署標籤。按加號新增標籤，或編輯設備掛上既有標籤。"
+                                  : "尚無" + groups[type] + "，可按加號新增。"}
+                              </small>
                             )}
                           </section>
                         );
@@ -1113,6 +1138,37 @@ function App({
                   {group === "artifacts" && (
                     <section>
                       完整來源<p>{p.Sources[sel]}</p>
+                    </section>
+                  )}
+                  {group === "resourceLabels" && (
+                    <section>
+                      <b>標籤內的部署資源</b>
+                      {!selected.artifactIds.length && <p>尚未加入部署資源</p>}
+                      {selected.artifactIds.map((id: string) => (
+                        <button
+                          key={id}
+                          className="source"
+                          onClick={() => pick(id)}
+                        >
+                          <b>{id}</b>
+                          {p.Sources[id]}
+                        </button>
+                      ))}
+                      <b>掛上此標籤的設備</b>
+                      {d.devices
+                        .filter((a: Row) =>
+                          (a.resourceLabelIds || []).includes(sel),
+                        )
+                        .map((a: Row) => (
+                          <button
+                            key={a.id}
+                            className="source"
+                            onClick={() => pick(a.id)}
+                          >
+                            <b>{a.name}</b>
+                            {a.id}
+                          </button>
+                        ))}
                     </section>
                   )}
                 </div>
@@ -1400,6 +1456,7 @@ async function start() {
       reactRoot.render(<LoginScreen onLogin={() => start()} />);
       return;
     }
+    await loadCatalog();
   }
   const id = database ? draftFromHash() : "";
   if (id) {

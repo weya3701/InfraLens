@@ -130,16 +130,60 @@ func TestSelectionAndResolution(t *testing.T) {
 	}
 }
 
+// label returns the deployment label with the given ID.
+func label(d Document, id string) Row {
+	for _, x := range list(d, "resourceLabels") {
+		if Str(row(x), "id") == id {
+			return row(x)
+		}
+	}
+	return nil
+}
+
+// downgrade43 turns a 4.4 document back into the 4.3 shape: resources list
+// their labels and each label belongs to the first device that carries it.
+func downgrade43(d Document) Document {
+	owner := map[string]string{}
+	for _, x := range list(d, "devices") {
+		dev := row(x)
+		for _, id := range ids(dev, "resourceLabelIds") {
+			if owner[id] == "" {
+				owner[id] = Str(dev, "id")
+			}
+		}
+		delete(dev, "resourceLabelIds")
+	}
+	byArtifact := map[string][]any{}
+	for _, x := range list(d, "resourceLabels") {
+		l := row(x)
+		for _, a := range ids(l, "artifactIds") {
+			byArtifact[a] = append(byArtifact[a], Str(l, "id"))
+		}
+		delete(l, "artifactIds")
+		if owner[Str(l, "id")] != "" {
+			l["deviceId"] = owner[Str(l, "id")]
+		}
+	}
+	for _, x := range list(d, "artifacts") {
+		a := row(x)
+		a["resourceLabelIds"] = append([]any{}, byArtifact[Str(a, "id")]...)
+	}
+	d["schemaVersion"] = "4.3"
+	return d
+}
+
 func TestResourceLabelLifecycle(t *testing.T) {
 	d := sample(t)
-	// A resource can match multiple selected labels, but is required only once.
-	get(d, "artifacts", 4)["resourceLabelIds"] = []any{"ocrModel", "detectModel"}
+	// A resource can be in multiple selected labels, but is required only once.
+	label(d, "detectModel")["artifactIds"] = []any{"aDetect", "aOCR"}
+	get(d, "software", 2)["enabledFeatures"] = []any{"OCR", "Detect"}
 	p := Analyze(d)
 	if p.Invalid() || len(p.Required["infer"]) != 4 {
 		t.Fatal(p)
 	}
-	// Removing a resource keeps the installation, feature and label intact.
-	d["artifacts"] = slices.Delete(list(d, "artifacts"), 4, 6)
+	// Removing resources from labels keeps the installation, feature and label.
+	label(d, "detectModel")["artifactIds"] = []any{}
+	label(d, "ocrModel")["artifactIds"] = []any{}
 	p = Analyze(d)
 	if p.Invalid() || !slices.Equal(p.Required["infer"], []string{"aCfg", "aInfer"}) || len(list(d, "resourceLabels")) != 7 {
 		t.Fatal(p)
@@ -150,15 +194,17 @@ func TestResourceLabelLifecycle(t *testing.T) {
 			missing++
 		}
 	}
-	if missing != 2 || !slices.Equal(ids(get(d, "software", 2), "resourceLabelIds"), []string{"inferImage", "inferConfig"}) || !slices.Equal(ids(get(get(d, "software", 2), "features", 1), "resourceLabelIds"), []string{"detectModel"}) {
-		t.Fatal("deletion changed requirements or lost missing-label warnings", p)
+	if missing != 2 || !slices.Equal(ids(get(d, "software", 2), "resourceLabelIds"), []string{"inferImage", "inferConfig"}) {
+		t.Fatal("emptying labels changed requirements or lost missing-label warnings", p)
 	}
-	// Replacement IDs are independent of every installation's requirements.
+	// Adding a replacement resource to the label resolves every installation
+	// that selects it, without touching the installations.
 	d["artifacts"] = append(list(d, "artifacts"), Row{
 		"id": "newModel", "type": "model", "repositoryId": "models",
-		"resourceLabelIds": []any{"ocrModel", "detectModel"},
-		"path":             "replacement/model.onnx", "version": "5", "target": "/models/new.onnx",
+		"path": "replacement/model.onnx", "version": "5", "target": "/models/new.onnx",
 	})
+	label(d, "ocrModel")["artifactIds"] = []any{"newModel"}
+	label(d, "detectModel")["artifactIds"] = []any{"newModel"}
 	p = Analyze(d)
 	if p.Invalid() || !slices.Equal(p.Required["infer"], []string{"aCfg", "aInfer", "newModel"}) {
 		t.Fatal(p)
@@ -168,19 +214,88 @@ func TestResourceLabelLifecycle(t *testing.T) {
 			t.Fatal("replacement did not resolve label", issue)
 		}
 	}
-	// Multiple resources on one label are all included.
-	d["artifacts"] = append(list(d, "artifacts"), Row{
-		"id": "extraModel", "type": "model", "repositoryId": "models",
-		"resourceLabelIds": []any{"ocrModel"},
-		"path":             "extra/model.onnx", "version": "1", "target": "/models/extra.onnx",
-	})
-	if p := Analyze(d); p.Invalid() || len(p.Required["infer"]) != 4 {
-		t.Fatal(p)
+	// A label can only list resources from the snapshot.
+	label(d, "ocrModel")["artifactIds"] = []any{"ghost"}
+	if p := Analyze(d); !p.Invalid() || !has(p, "V10") {
+		t.Fatal("unknown resource accepted", p)
 	}
-	// The stable label itself still has reference protection.
-	d["resourceLabels"] = slices.Delete(list(d, "resourceLabels"), 4, 5)
+	label(d, "ocrModel")["artifactIds"] = []any{"newModel"}
+	// The label itself still has reference protection.
+	d["resourceLabels"] = slices.DeleteFunc(list(d, "resourceLabels"), func(x any) bool { return Str(row(x), "id") == "ocrModel" })
 	if p := Analyze(d); !p.Invalid() || !has(p, "V10") {
 		t.Fatal("referenced label deletion should be rejected", p)
+	}
+}
+
+func TestV43DeploymentLabelMigration(t *testing.T) {
+	want := sample(t)
+	d := downgrade43(sample(t))
+	b, err := yaml.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "schemaVersion: \"4.3\"") {
+		t.Fatal("downgrade helper did not produce 4.3")
+	}
+	got, old, err := Decode(b)
+	if err != nil || old || got["schemaVersion"] != SchemaVersion {
+		t.Fatal(err, got)
+	}
+	if !Legacy(d) || Legacy(got) {
+		t.Fatal("Legacy should tell 4.3 from 4.4")
+	}
+	if p := Analyze(got); p.Invalid() || !reflect.DeepEqual(p.Required, Analyze(want).Required) {
+		t.Fatal("migration changed resource matches", p)
+	}
+	for _, x := range list(got, "artifacts") {
+		if _, exists := row(x)["resourceLabelIds"]; exists {
+			t.Fatal("resources still list labels")
+		}
+	}
+	for _, x := range list(got, "resourceLabels") {
+		if _, exists := row(x)["deviceId"]; exists {
+			t.Fatal("labels still belong to a device")
+		}
+	}
+	if !slices.Contains(ids(Item(got, "h"), "resourceLabelIds"), "inferImage") {
+		t.Fatal("label not attached to its former device")
+	}
+	// An unassigned 4.3 label becomes a machine label attached to no device.
+	d = downgrade43(sample(t))
+	d["resourceLabels"] = append(list(d, "resourceLabels"), Row{"id": "unused", "name": "Unused"})
+	b, _ = yaml.Marshal(d)
+	got, _, err = Decode(b)
+	if err != nil || label(got, "unused") == nil || len(ids(label(got, "unused"), "artifactIds")) != 0 {
+		t.Fatal("unassigned label", err)
+	}
+	// Reject mixed formats rather than overwrite user data.
+	d = downgrade43(sample(t))
+	get(d, "resourceLabels", 0)["artifactIds"] = []any{}
+	b, _ = yaml.Marshal(d)
+	if _, _, err := Decode(b); err == nil {
+		t.Fatal("mixed 4.3/4.4 label format accepted")
+	}
+}
+
+func TestCheckCatalog(t *testing.T) {
+	d := sample(t)
+	rows := func(g string) []Row {
+		out := []Row{}
+		for _, x := range list(d, g) {
+			out = append(out, row(x))
+		}
+		return out
+	}
+	p := CheckCatalog(rows("repositories"), rows("artifacts"))
+	if p.Invalid() || len(p.Sources) != 7 {
+		t.Fatal(p)
+	}
+	bad := Row{"id": "x", "type": "image", "repositoryId": "nope", "path": "../a", "version": "1"}
+	if p := CheckCatalog(rows("repositories"), append(rows("artifacts"), bad)); !p.Invalid() {
+		t.Fatal("broken catalog entry accepted", p)
+	}
+	if p := CheckCatalog(rows("repositories"), append(rows("artifacts"), Row{"id": "reg", "type": "image", "repositoryId": "reg", "path": "a", "version": "1", "tag": "1"})); !has(p, "V02") {
+		t.Fatal("IDs must be unique across repositories and artifacts", p)
 	}
 }
 
@@ -222,19 +337,30 @@ func TestV4ResourceLabelMigration(t *testing.T) {
 }
 
 func TestDeviceLabelScope(t *testing.T) {
+	detach := func(d Document, device, id string) {
+		dev := Item(d, device)
+		dev["resourceLabelIds"] = slices.DeleteFunc(dev["resourceLabelIds"].([]any), func(x any) bool { return x == id })
+	}
 	t.Run("base requirement", func(t *testing.T) {
 		d := sample(t)
-		get(d, "resourceLabels", 0)["deviceId"] = "sw"
+		detach(d, "h", "postgresImage")
 		if p := Analyze(d); !p.Invalid() || !has(p, "V10") {
-			t.Fatal("cross-device label accepted", p)
+			t.Fatal("label not on the device accepted", p)
 		}
 	})
 	t.Run("disabled feature requirement", func(t *testing.T) {
 		d := sample(t)
 		get(d, "software", 2)["enabledFeatures"] = []any{"OCR"}
-		get(d, "resourceLabels", 5)["deviceId"] = "sw"
+		detach(d, "h", "detectModel")
 		if p := Analyze(d); !p.Invalid() || !has(p, "V10") {
-			t.Fatal("cross-device feature label accepted", p)
+			t.Fatal("feature label not on the device accepted", p)
+		}
+	})
+	t.Run("a label can be shared by devices", func(t *testing.T) {
+		d := sample(t)
+		Item(d, "sw")["resourceLabelIds"] = []any{"postgresImage"}
+		if p := Analyze(d); p.Invalid() {
+			t.Fatal(p)
 		}
 	})
 	t.Run("all device kinds can have installations", func(t *testing.T) {
@@ -246,24 +372,24 @@ func TestDeviceLabelScope(t *testing.T) {
 			}
 		}
 	})
-	t.Run("unassigned legacy label", func(t *testing.T) {
+	t.Run("label on no device", func(t *testing.T) {
 		d := sample(t)
-		d["resourceLabels"] = append(list(d, "resourceLabels"), Row{"id": "unused", "name": "Unused"})
+		d["resourceLabels"] = append(list(d, "resourceLabels"), Row{"id": "unused", "name": "Unused", "artifactIds": []any{}})
 		p := Analyze(d)
 		if p.Invalid() {
 			t.Fatal(p)
 		}
 		for _, issue := range p.Issues {
-			if issue.ID == "unused" && issue.Path == "deviceId" && issue.Warning {
+			if issue.ID == "unused" && issue.Warning {
 				return
 			}
 		}
-		t.Fatal("unassigned label was not surfaced", p)
+		t.Fatal("unattached label was not surfaced", p)
 	})
 }
 
 func TestDeviceLabelMigration(t *testing.T) {
-	d := sample(t)
+	d := downgrade43(sample(t))
 	d["schemaVersion"] = "4.1"
 	for _, x := range list(d, "resourceLabels") {
 		delete(row(x), "deviceId")
@@ -290,12 +416,15 @@ func TestDeviceLabelMigration(t *testing.T) {
 	if p.Invalid() || !slices.Equal(p.Required["infer"], []string{"aCfg", "aDetect", "aInfer", "aOCR"}) || !slices.Equal(p.Required["infer2"], []string{"aCfg", "aInfer", "aOCR"}) {
 		t.Fatal("migration changed resource matches", p)
 	}
-	owners := map[string]string{}
-	for _, x := range list(migrated, "resourceLabels") {
-		r := row(x)
-		owners[Str(r, "id")] = Str(r, "deviceId")
+	// Each consuming device got its own label (4.2) and carries it (4.4).
+	owners := map[string][]string{}
+	for _, x := range list(migrated, "devices") {
+		dev := row(x)
+		for _, id := range ids(dev, "resourceLabelIds") {
+			owners[id] = append(owners[id], Str(dev, "id"))
+		}
 	}
-	if len(owners) != 12 || owners["unused"] != "" {
+	if len(list(migrated, "resourceLabels")) != 12 || label(migrated, "unused") == nil || len(owners["unused"]) != 0 {
 		t.Fatal("lost unassigned label or failed to split shared labels", owners)
 	}
 	for _, x := range list(migrated, "software") {
@@ -305,8 +434,8 @@ func TestDeviceLabelMigration(t *testing.T) {
 			refs = append(refs, ids(row(f), "resourceLabelIds")...)
 		}
 		for _, id := range refs {
-			if owners[id] != Str(s, "deviceId") {
-				t.Fatal("requirement belongs to another device", s, id)
+			if !slices.Equal(owners[id], []string{Str(s, "deviceId")}) {
+				t.Fatal("requirement belongs to another device", s, id, owners[id])
 			}
 		}
 	}
@@ -318,7 +447,7 @@ func TestDeviceLabelMigration(t *testing.T) {
 	}
 	reopened, _, err := Decode(encoded)
 	if err != nil || !reflect.DeepEqual(migrated, reopened) {
-		t.Fatal("4.3 round trip", err)
+		t.Fatal("4.4 round trip", err)
 	}
 	get(d, "resourceLabels", 0)["deviceId"] = "h"
 	mixed, err := yaml.Marshal(d)
