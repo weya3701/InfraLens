@@ -19,7 +19,7 @@ import (
 
 func TestHTTP(t *testing.T) {
 	host := "127.0.0.1:1234"
-	h := handler(host, nil)
+	h := handler(localSite(host), nil)
 	body, _ := files.ReadFile("examples/ACME-M01.yaml")
 	post := func(endpoint, origin, header, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "http://"+host+endpoint, strings.NewReader(body))
@@ -48,7 +48,7 @@ func TestHTTP(t *testing.T) {
 
 func TestAPIOffline(t *testing.T) {
 	host := "127.0.0.1:1234"
-	h := handler(host, nil)
+	h := handler(localSite(host), nil)
 	for path, want := range map[string]int{"/api/status": 200, "/api/machines": 503, "/template": 200, "/sample": 200} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://"+host+path, nil))
@@ -73,7 +73,7 @@ func TestAPIWithDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := "127.0.0.1:1234"
-	h := handler(host, api)
+	h := handler(localSite(host), api)
 	var cookie *http.Cookie
 	call := func(method, path, header string, body any) (int, map[string]any) {
 		var r io.Reader

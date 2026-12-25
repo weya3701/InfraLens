@@ -88,7 +88,7 @@ DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disa
 ```
 
 - 也可用 `-database-url` 參數。啟動時以 `infralens_app` 連線，並比對 `infralens_meta.schema_migrations` 的最新版本與程式內嵌的 migration。資料庫落後時拒絕啟動並提示執行 `migrate`；服務不會自動升級資料表。
-- 資料庫模式必須登入，詳見下方「登入與權限」。程式仍只接受 loopback 位址；開放其他電腦連線前須先加上 TLS。
+- 資料庫模式必須登入，詳見下方「登入與權限」。預設只接受 loopback 位址；開放其他電腦連線須以 `-tls-cert`、`-tls-key`、`-public-url` 直接提供 HTTPS，或放在反向代理後面並設定 `-public-url`，見 [docs/installation.md](../docs/installation.md) 4.6。
 - SQL 與交易集中在 `internal/store`，`internal/model` 維持純驗證。寫入前會以 `model.Analyze` 驗證文件，並以資料表的客戶名稱與機台代號覆寫文件中的 `machine.customer`、`machine.id`。
 
 ### 登入與權限
@@ -172,5 +172,5 @@ DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disa
 ## 注意事項
 
 - PostgreSQL 18 的官方映像檔把資料放在 `/var/lib/postgresql/18/docker`，資料卷 `infralens-pgdata` 掛在 `/var/lib/postgresql`。
-- 這裡的設定只供開發使用。正式環境還需要 TLS、WAL 封存（持續備份）、異地加密備份與監控，見設計文件的「權限、管理與維運」。
+- 這裡的資料庫設定只供開發使用。正式環境還需要 WAL 封存（持續備份）、異地加密備份與監控，見設計文件的「權限、管理與維運」；服務端的 TLS 見上方說明。
 - 備份檔含客戶資料，`infra/backups/` 已列入 `.gitignore`。

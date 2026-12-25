@@ -27,6 +27,16 @@ load_env() {
   source "$INFRA_DIR/.env"
   set +a
   ADDR="${INFRALENS_ADDR:-127.0.0.1:8787}"
+  # 本機健康檢查：設定 TLS 時改用 https，並略過憑證檢查（憑證是給公開網址用的）。
+  # 只寫連接埠（:8443）時以 0.0.0.0 連回本機，與服務認得的 Host 一致。
+  local probe_host="$ADDR"
+  [[ "$probe_host" == :* ]] && probe_host="0.0.0.0$probe_host"
+  if [[ -n "${INFRALENS_TLS_CERT:-}" ]]; then
+    PROBE_URL="https://$probe_host"; CURL_K=1
+  else
+    PROBE_URL="http://$probe_host"; CURL_K=
+  fi
+  SERVICE_URL="${INFRALENS_PUBLIC_URL:-$PROBE_URL}"
   DATABASE_URL="postgres://infralens_app:${INFRALENS_APP_PASSWORD}@127.0.0.1:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-infralens}?sslmode=disable"
   export DATABASE_URL
 }
@@ -108,7 +118,7 @@ running_pid() {
 wait_ready() {
   local pid="$1" i
   for i in $(seq 1 60); do
-    if curl -fsS "http://$ADDR/api/status" 2>/dev/null | grep -q '"database":true'; then
+    if curl -fsS ${CURL_K:+-k} "$PROBE_URL/api/status" 2>/dev/null | grep -q '"database":true'; then
       return 0
     fi
     if ! kill -0 "$pid" 2>/dev/null; then
@@ -124,7 +134,7 @@ wait_ready() {
 cmd_start() {
   load_env
   if pid="$(running_pid)"; then
-    log "服務已在執行（PID ${pid}）：http://$ADDR"
+    log "服務已在執行（PID ${pid}）：$SERVICE_URL"
     return
   fi
   [[ -x "$BIN" ]] || die "找不到 bin/infralens，請先執行 bootstrap"
@@ -136,7 +146,7 @@ cmd_start() {
   local pid=$!
   echo "$pid" >"$PID_FILE"
   wait_ready "$pid"
-  log "服務已啟動（PID ${pid}）：http://$ADDR"
+  log "服務已啟動（PID ${pid}）：$SERVICE_URL"
 }
 
 # 送出 SIGTERM 讓程序完成處理中的請求，15 秒後仍未結束才強制停止。
@@ -243,7 +253,7 @@ cmd_bootstrap() {
   ensure_admin
   cmd_start
   echo
-  log "完成：InfraLens $(version) 執行於 http://$ADDR"
+  log "完成：InfraLens $(version) 執行於 $SERVICE_URL"
   if [[ -n "$ADMIN_CREATED" ]]; then
     log "已建立管理員：$ADMIN_CREATED"
   fi
@@ -318,7 +328,7 @@ cmd_upgrade() {
   mv "$BIN.new" "$BIN"
   cmd_start
   echo
-  log "完成：$from → $(version)，執行於 http://$ADDR"
+  log "完成：$from → $(version)，執行於 $SERVICE_URL"
   log "工作目錄停在 tag ${target}（detached HEAD）；開發時請以 git switch 切回分支"
 }
 
@@ -358,7 +368,7 @@ cmd_shutdown() {
     if docker ps -q --filter "name=^${container}$" | grep -q .; then
       die "資料庫容器 $container 仍在執行"
     fi
-    if curl -fsS -m 2 "http://$ADDR/" >/dev/null 2>&1; then
+    if curl -fsS -m 2 ${CURL_K:+-k} "$PROBE_URL/" >/dev/null 2>&1; then
       warn "$ADDR 仍有程式回應，可能是其他專案目錄啟動的 InfraLens"
     fi
   fi
@@ -371,8 +381,8 @@ cmd_status() {
   if [[ -f "$INFRA_DIR/.env" ]]; then
     load_env
     if pid="$(running_pid)"; then
-      if curl -fsS "http://$ADDR/api/status" >/dev/null 2>&1; then
-        echo "服務：執行中（PID ${pid}）http://$ADDR"
+      if curl -fsS ${CURL_K:+-k} "$PROBE_URL/api/status" >/dev/null 2>&1; then
+        echo "服務：執行中（PID ${pid}）$SERVICE_URL"
       else
         echo "服務：程序存在（PID ${pid}）但沒有回應"
       fi
@@ -416,6 +426,8 @@ usage() {
   INFRALENS_ADMIN_PASSWORD   管理員密碼；未設定時隨機產生並存於 infra/run/initial-admin.txt
   NO_BACKUP=1                upgrade 時略過備份
   監聽位址與資料庫設定見 infra/.env（INFRALENS_ADDR，預設 127.0.0.1:8787）
+  開放其他電腦連線：在 infra/.env 設定 INFRALENS_TLS_CERT、INFRALENS_TLS_KEY 與
+  INFRALENS_PUBLIC_URL，見 docs/installation.md「開放其他電腦連線」
 EOF
 }
 
