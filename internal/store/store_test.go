@@ -272,3 +272,31 @@ func TestRegisterMachineWithDocument(t *testing.T) {
 		t.Fatalf("非管理員登錄：%v", err)
 	}
 }
+
+// 完整架構樣版可直接登錄為新機台，並以全部項目下單凍版。
+func TestRegisterTemplate(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	admin, _ := testActor(s, "Tpl", true)
+	raw, err := os.ReadFile("../../examples/template-full.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _, err := model.Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(d)
+	m, draft, err := s.RegisterMachine(ctx, admin, unique("樣版-"), "TPL-01", "首次建置", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []string{"rackA", "rackB", "fw1", "sw1", "sw2", "app1", "app2", "gpu1", "db1"}
+	res, err := s.Order(ctx, admin, draft.ID, draft.SaveNo, "PO-TPL", items, false)
+	if err != nil || len(res.Revision.Items) != len(items) {
+		t.Fatalf("樣版下單：%+v %v", res, err)
+	}
+	if detail, _ := s.GetMachine(ctx, admin, m.ID); len(detail.Revisions) != 1 {
+		t.Fatal("應有一份下單基準")
+	}
+}

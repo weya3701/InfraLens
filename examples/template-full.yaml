@@ -1,0 +1,234 @@
+# InfraLens 完整架構機台樣版（格式 4.3）
+#
+# 兩座機櫃、防火牆與雙核心交換器、四台主機、外網／DMZ／內網三個網段，
+# 涵蓋所有資料類別：接線、IP、儲存庫、資源標籤、部署資源、軟體安裝（含版本功能與
+# 跨設備前置）、服務、服務呼叫與防火牆規則。所有機櫃與設備皆為「規劃中」，
+# 可直接登錄後下單凍版，再依到貨與安裝分批上線。
+#
+# 使用前請替換：客戶與機台代號、型號、IP 位址、儲存庫網址與 digest。
+# digest 為示意值，不對應任何實際檔案。序號請在設備到貨後填寫。
+# 註解只保存在此檔；在 InfraLens 另存後不會保留。
+schemaVersion: "4.3"
+machine:
+  customer: 範本客戶
+  id: TPL-01
+  state: planned
+  ownerTeam: infra
+
+racks:
+  - {id: rackA, name: Rack-A 網路與資安, capacityU: 12, status: planned, ownerTeam: net}
+  - {id: rackB, name: Rack-B 運算與資料, capacityU: 24, status: planned}
+
+devices:
+  - {id: fw1, kind: firewall, name: FW-01, status: planned, rackId: rackA, startU: 12, heightU: 1,
+     model: FG-200F, ownerTeam: net, purpose: 對外邊界與 DMZ／內網區隔}
+  - {id: sw1, kind: switch, name: SW-CORE-01, status: planned, rackId: rackA, startU: 10, heightU: 1,
+     model: C9300-48T, ownerTeam: net, purpose: DMZ 交換}
+  - {id: sw2, kind: switch, name: SW-CORE-02, status: planned, rackId: rackA, startU: 9, heightU: 1,
+     model: C9300-48T, ownerTeam: net, purpose: 內網交換}
+  - {id: app1, kind: server, name: APP-01, status: planned, rackId: rackB, startU: 20, heightU: 2,
+     cpuCores: 32, ramGiB: 128, diskGiB: 1920, os: Ubuntu 24.04, model: R660}
+  - {id: app2, kind: server, name: APP-02, status: planned, rackId: rackB, startU: 17, heightU: 2,
+     cpuCores: 32, ramGiB: 128, diskGiB: 1920, os: Ubuntu 24.04, model: R660}
+  - {id: gpu1, kind: server, name: GPU-01, status: planned, rackId: rackB, startU: 10, heightU: 4,
+     cpuCores: 64, ramGiB: 512, diskGiB: 3840, os: Ubuntu 24.04, gpu: 4 × L40S, model: R760xa,
+     ownerTeam: ai}
+  - {id: db1, kind: server, name: DB-01, status: planned, rackId: rackB, startU: 5, heightU: 2,
+     cpuCores: 32, ramGiB: 256, diskGiB: 7680, os: Ubuntu 24.04, model: R760,
+     limitation: 資料磁碟擴充需停機}
+
+ports:
+  - {id: fwWan, deviceId: fw1, name: WAN, speedMbps: 1000}
+  - {id: fwDmz, deviceId: fw1, name: DMZ, speedMbps: 1000}
+  - {id: fwLan, deviceId: fw1, name: LAN, speedMbps: 1000}
+  - {id: sw1p1, deviceId: sw1, name: Te1/0/1, speedMbps: 10000}
+  - {id: sw1p2, deviceId: sw1, name: Te1/0/2, speedMbps: 10000}
+  - {id: sw1p3, deviceId: sw1, name: Te1/0/3, speedMbps: 10000}
+  - {id: sw1p48, deviceId: sw1, name: Te1/0/48, speedMbps: 10000}
+  - {id: sw2p1, deviceId: sw2, name: Te1/0/1, speedMbps: 10000}
+  - {id: sw2p2, deviceId: sw2, name: Te1/0/2, speedMbps: 10000}
+  - {id: sw2p3, deviceId: sw2, name: Te1/0/3, speedMbps: 10000}
+  - {id: sw2p4, deviceId: sw2, name: Te1/0/4, speedMbps: 10000}
+  - {id: sw2p5, deviceId: sw2, name: Te1/0/5, speedMbps: 10000}
+  - {id: sw2p48, deviceId: sw2, name: Te1/0/48, speedMbps: 10000}
+  - {id: app1Dmz, deviceId: app1, name: eno1, speedMbps: 10000}
+  - {id: app1Lan, deviceId: app1, name: eno2, speedMbps: 10000}
+  - {id: app2Dmz, deviceId: app2, name: eno1, speedMbps: 10000}
+  - {id: app2Lan, deviceId: app2, name: eno2, speedMbps: 10000}
+  - {id: gpu1Lan, deviceId: gpu1, name: eno1, speedMbps: 10000}
+  - {id: db1Lan, deviceId: db1, name: eno1, speedMbps: 10000}
+
+links:
+  - {id: lFwDmz, portA: fwDmz, portB: sw1p1}
+  - {id: lFwLan, portA: fwLan, portB: sw2p1}
+  - {id: lApp1Dmz, portA: app1Dmz, portB: sw1p2}
+  - {id: lApp2Dmz, portA: app2Dmz, portB: sw1p3}
+  - {id: lApp1Lan, portA: app1Lan, portB: sw2p2}
+  - {id: lApp2Lan, portA: app2Lan, portB: sw2p3}
+  - {id: lGpu1, portA: gpu1Lan, portB: sw2p4}
+  - {id: lDb1, portA: db1Lan, portB: sw2p5}
+  - {id: lUplink, portA: sw1p48, portB: sw2p48, purpose: 交換器互連}
+
+networks:
+  - {id: netWan, name: 網際網路上行, zone: external, cidr: 203.0.113.0/29, gateway: 203.0.113.1,
+     reference: 機房上行工單 ISP-001}
+  - {id: netDmz, name: DMZ, zone: dmz, cidr: 10.10.10.0/24, vlanId: 10, gateway: 10.10.10.1}
+  - {id: netLan, name: 服務內網, zone: internal, cidr: 10.10.20.0/24, vlanId: 20, gateway: 10.10.20.1}
+
+addresses:
+  - {id: ipFwWan, portId: fwWan, networkId: netWan, ip: 203.0.113.2}
+  - {id: ipFwDmz, portId: fwDmz, networkId: netDmz, ip: 10.10.10.1}
+  - {id: ipFwLan, portId: fwLan, networkId: netLan, ip: 10.10.20.1}
+  - {id: ipApp1Dmz, portId: app1Dmz, networkId: netDmz, ip: 10.10.10.11}
+  - {id: ipApp2Dmz, portId: app2Dmz, networkId: netDmz, ip: 10.10.10.12}
+  - {id: ipApp1Lan, portId: app1Lan, networkId: netLan, ip: 10.10.20.11}
+  - {id: ipApp2Lan, portId: app2Lan, networkId: netLan, ip: 10.10.20.12}
+  - {id: ipGpu1, portId: gpu1Lan, networkId: netLan, ip: 10.10.20.21}
+  - {id: ipDb1, portId: db1Lan, networkId: netLan, ip: 10.10.20.31}
+
+repositories:
+  - {id: registry, type: oci, base: registry.example.com}
+  - {id: modelStore, type: http, base: "https://models.example.com"}
+  - {id: fileStore, type: http, base: "https://files.example.com/vendor"}
+  - {id: gitOps, type: git, base: "https://git.example.com/ops/tpl-01.git"}
+
+# 資源標籤屬於設備；同一部署資源可掛上多台設備的標籤（見 Gateway 映像）。
+resourceLabels:
+  - {id: pgImage, deviceId: db1, name: PostgreSQL 映像}
+  - {id: backupBin, deviceId: db1, name: 備份程式}
+  - {id: redisImage, deviceId: app1, name: Redis 映像}
+  - {id: gatewayImageApp1, deviceId: app1, name: Gateway 映像}
+  - {id: gatewayImageApp2, deviceId: app2, name: Gateway 映像}
+  - {id: inferImage, deviceId: gpu1, name: Inference 映像}
+  - {id: inferConfig, deviceId: gpu1, name: Inference 設定}
+  - {id: ocrModel, deviceId: gpu1, name: OCR 模型}
+  - {id: detectModel, deviceId: gpu1, name: Detect 模型}
+  - {id: fwRuleset, deviceId: fw1, name: 防火牆規則集}
+
+artifacts:
+  - {id: aPg, type: image, repositoryId: registry, resourceLabelIds: [pgImage],
+     path: base/postgres, version: "16.4", tag: "16.4",
+     digest: "sha256:623611627fb62f4b64e1614c3000f67ecfd37636f37e38cea30c970af2a86304"}
+  - {id: aRedis, type: image, repositoryId: registry, resourceLabelIds: [redisImage],
+     path: base/redis, version: "7.2.5", tag: "7.2.5",
+     digest: "sha256:df16c07087fac933cd5f83e89efe7f2d4ee4ec520305d02ad1a5a0b1fab13b57"}
+  - {id: aGate, type: image, repositoryId: registry, resourceLabelIds: [gatewayImageApp1, gatewayImageApp2],
+     path: edge/gateway, version: "1.6.0", tag: "1.6.0",
+     digest: "sha256:852091c24e16470370d4b37e9ae9cdccb72b0b2634c46746b9fa38e0ac10524b"}
+  - {id: aInfer, type: image, repositoryId: registry, resourceLabelIds: [inferImage],
+     path: ai/infer, version: "3.0.0", tag: "3.0.0",
+     digest: "sha256:f25780202ae1909792547b61ba6a8c75fe6171f805c8ff6508b85f6e21ac956c"}
+  - {id: aOCR, type: model, repositoryId: modelStore, resourceLabelIds: [ocrModel],
+     path: ocr/5.0/text.onnx, version: "5.0", target: /models/text.onnx,
+     digest: "sha256:3977ded3567618c05005c44b55816f00f0daa2c1639be4eb9edb361f9e562b1a"}
+  - {id: aDetect, type: model, repositoryId: modelStore, resourceLabelIds: [detectModel],
+     path: detect/4.0/obj.onnx, version: "4.0", target: /models/obj.onnx,
+     digest: "sha256:be5bda6ad9ce73a15d2fd536cc3cd79cdc71ce644d592b53201f51d571133417"}
+  - {id: aInferCfg, type: config, repositoryId: gitOps, resourceLabelIds: [inferConfig],
+     path: tpl-01/infer.yaml, version: "1", revision: tpl-01-r1, target: /etc/ai/infer.yaml,
+     digest: "sha256:eb0f0470ff9a34dbe3b3c5ea16fe6b951834f4a13f5706ea6e1daeacf976595b"}
+  - {id: aBackup, type: binary, repositoryId: fileStore, resourceLabelIds: [backupBin],
+     path: pgbackrest/2.54/pgbackrest, version: "2.54", target: /usr/local/bin/pgbackrest,
+     digest: "sha256:9209c2e98ca3ba25eb220b1140b7fed2e0f516acce221ee50f6b162af3984d08"}
+  - {id: aFwRules, type: config, repositoryId: gitOps, resourceLabelIds: [fwRuleset],
+     path: tpl-01/fw-rules.conf, version: "1", revision: tpl-01-r1, target: /config/rules.conf,
+     digest: "sha256:4b5f27607753956b8f60bd587002d8751f2c81c0f83df89b20d1c214a9878be8"}
+
+# 部署順序只看 deployAfter：資料層 → 推論 → 閘道。服務呼叫（dependencies）另外記錄。
+software:
+  - id: pg
+    name: PostgreSQL
+    kind: thirdParty
+    version: "16.4"
+    deviceId: db1
+    runtime: Docker
+    resourceLabelIds: [pgImage]
+    deployAfter: []
+    healthCheck: {type: tcp, serviceId: svcDb}
+  - id: backup
+    name: pgBackRest
+    kind: thirdParty
+    version: "2.54"
+    deviceId: db1
+    runtime: systemd
+    resourceLabelIds: [backupBin]
+    deployAfter: [pg]
+    healthCheck: {type: manual, expectation: 首次完整備份成功並可列出備份集}
+  - id: redis
+    name: Redis
+    kind: thirdParty
+    version: "7.2.5"
+    deviceId: app1
+    runtime: Docker
+    resourceLabelIds: [redisImage]
+    deployAfter: []
+    healthCheck: {type: tcp, serviceId: svcCache}
+  - id: infer
+    name: Inference
+    kind: inHouse
+    version: "3.0.0"
+    deviceId: gpu1
+    runtime: Docker
+    ownerTeam: ai
+    resourceLabelIds: [inferImage, inferConfig]
+    features:
+      - {key: OCR, resourceLabelIds: [ocrModel]}
+      - {key: Detect, resourceLabelIds: [detectModel]}
+      - {key: Barcode, resourceLabelIds: []}
+    enabledFeatures: [OCR, Detect]
+    deployAfter: [pg, redis]
+    healthCheck: {type: http, serviceId: svcApi, scheme: http, path: /health, expectedStatus: 200}
+  - id: gate1
+    name: Gateway
+    kind: thirdParty
+    version: "1.6.0"
+    deviceId: app1
+    runtime: Docker
+    resourceLabelIds: [gatewayImageApp1]
+    deployAfter: [infer]
+    healthCheck: {type: http, serviceId: svcWeb1, scheme: https, path: /ready, expectedStatus: 200}
+  - id: gate2
+    name: Gateway
+    kind: thirdParty
+    version: "1.6.0"
+    deviceId: app2
+    runtime: Docker
+    resourceLabelIds: [gatewayImageApp2]
+    deployAfter: [infer]
+    healthCheck: {type: http, serviceId: svcWeb2, scheme: https, path: /ready, expectedStatus: 200}
+  - id: fwRules
+    name: 防火牆規則集
+    kind: inHouse
+    version: "1"
+    deviceId: fw1
+    runtime: FortiOS
+    ownerTeam: net
+    resourceLabelIds: [fwRuleset]
+    deployAfter: []
+    healthCheck: {type: manual, expectation: 設備上的規則集版本與工單一致}
+
+services:
+  - {id: svcDb, name: DB, softwareId: pg, addressId: ipDb1, protocol: tcp, port: 5432}
+  - {id: svcCache, name: Cache, softwareId: redis, addressId: ipApp1Lan, protocol: tcp, port: 6379}
+  - {id: svcApi, name: Inference API, softwareId: infer, addressId: ipGpu1, protocol: tcp, port: 8080}
+  - {id: svcWeb1, name: Gateway A, softwareId: gate1, addressId: ipApp1Dmz, protocol: tcp, port: 443}
+  - {id: svcWeb2, name: Gateway B, softwareId: gate2, addressId: ipApp2Dmz, protocol: tcp, port: 443}
+
+dependencies:
+  - {id: depWeb1Api, sourceId: svcWeb1, targetId: svcApi}
+  - {id: depWeb2Api, sourceId: svcWeb2, targetId: svcApi}
+  - {id: depApiDb, sourceId: svcApi, targetId: svcDb}
+  - {id: depApiCache, sourceId: svcApi, targetId: svcCache}
+
+rules:
+  - {id: ruleWeb1, firewallId: fw1, src: 0.0.0.0/0, dst: 10.10.10.11, protocol: tcp, port: 443,
+     action: allow, serviceId: svcWeb1, ownerTeam: net, purpose: 對外 HTTPS 服務 A, reference: NET-101}
+  - {id: ruleWeb2, firewallId: fw1, src: 0.0.0.0/0, dst: 10.10.10.12, protocol: tcp, port: 443,
+     action: allow, serviceId: svcWeb2, ownerTeam: net, purpose: 對外 HTTPS 服務 B, reference: NET-101}
+  - {id: ruleDmzApi, firewallId: fw1, src: 10.10.10.0/24, dst: 10.10.20.21, protocol: tcp, port: 8080,
+     action: allow, serviceId: svcApi, ownerTeam: net, purpose: DMZ 閘道呼叫推論 API, reference: NET-102}
+  - {id: ruleDenyDb, firewallId: fw1, src: 10.10.10.0/24, dst: 10.10.20.31, protocol: tcp, port: 5432,
+     action: deny, serviceId: svcDb, ownerTeam: net, purpose: DMZ 不可直連資料庫, reference: NET-103,
+     limitation: 例外須經資安審核}
+  - {id: ruleDnsUdp, firewallId: fw1, src: 10.10.20.0/24, dst: 203.0.113.1, protocol: udp, port: 53,
+     action: allow, ownerTeam: net, purpose: 內網 DNS 查詢}

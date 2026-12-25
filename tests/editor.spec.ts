@@ -318,3 +318,25 @@ test("cancel switching, preserve changed port and flag rule mismatch", async ({
   await button(p, "網路").click();
   await expect(paper).toContainText("3 條");
 });
+
+test("complete template opens with every view and no validation issues", async ({
+  page: p,
+}) => {
+  await p.getByTitle("載入完整架構機台樣版").click();
+  await expect(p.locator("header .machine")).toContainText("範本客戶");
+  await expect(p.locator(".status")).toContainText("完整架構樣版");
+  await expect(button(p, "通過")).toBeVisible();
+  await expect(p.locator(".progress")).toHaveText("已上線 0／9");
+  await button(p, "實體").click();
+  await expect(p.locator(".paper")).toContainText("Rack-B 運算與資料");
+  await expect(p.locator(".paper")).toContainText("預留");
+  await button(p, "網路").click();
+  await expect(p.locator(".paper")).toContainText("10.10.20.21");
+  await button(p, "資安").click();
+  await expect(p.locator(".paper")).toContainText("NET-103");
+  await button(p, "部署").click();
+  await button(p, "順序").click();
+  await expect(p.locator(".paper")).toContainText("階段 3");
+  await button(p, "應用").click();
+  await expect(p.locator(".paper")).toContainText("Inference API");
+});

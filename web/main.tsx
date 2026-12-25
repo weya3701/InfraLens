@@ -404,13 +404,15 @@ function App({
     review(next.legacy ? next.doc.software.map((s: Row) => s.id) : []);
     tell(tip);
   }
-  async function load(f?: File) {
+  // Opens a chosen file, or a built-in document: the ACME sample or the
+  // complete-architecture template.
+  async function load(f?: File, builtIn: "sample" | "template" = "sample") {
     wait(true);
     try {
       if (f && f.size > 4194304) throw Error("檔案超過 4 MiB");
       const res = await request(
         "/open",
-        f ? await f.text() : await (await fetch("/sample")).text(),
+        f ? await f.text() : await (await fetch("/" + builtIn)).text(),
       );
       reset(
         res,
@@ -419,7 +421,9 @@ function App({
           ? "已轉為規劃稿，請逐筆核對部署前置"
           : f
             ? f.name
-            : "範例文件",
+            : builtIn === "template"
+              ? "完整架構樣版：請替換客戶、型號、IP 與來源後使用"
+              : "範例文件",
       );
     } catch (e) {
       fail(String(e));
@@ -820,6 +824,9 @@ function App({
         <main className="preview">
           <h2>尚未開啟機台文件</h2>
           <button onClick={() => load()}>開啟 ACME 範例</button>
+          <button onClick={() => load(undefined, "template")}>
+            開啟完整架構樣版
+          </button>
         </main>
       ) : (
         <>
@@ -908,6 +915,13 @@ function App({
                   >
                     <FileText />
                     範例
+                  </button>
+                  <button
+                    title="載入完整架構機台樣版"
+                    onClick={() => proceed(() => load(undefined, "template"))}
+                  >
+                    <SquareStack />
+                    樣版
                   </button>
                 </h3>
                 <div className="search">

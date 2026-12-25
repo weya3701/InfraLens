@@ -49,7 +49,7 @@ func TestHTTP(t *testing.T) {
 func TestAPIOffline(t *testing.T) {
 	host := "127.0.0.1:1234"
 	h := handler(host, nil)
-	for path, want := range map[string]int{"/api/status": 200, "/api/machines": 503} {
+	for path, want := range map[string]int{"/api/status": 200, "/api/machines": 503, "/template": 200, "/sample": 200} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://"+host+path, nil))
 		if w.Code != want {
