@@ -9,6 +9,61 @@
 
 兩種模式使用同一個執行檔。啟動時有設定 `DATABASE_URL`（或 `-database-url`）就進入資料庫模式，否則為離線模式。
 
+## 快速開始：一指令操作
+
+在符合下方「系統需求」的主機上，取得原始碼後於專案根目錄執行：
+
+| 需求                               | 指令                                   | 等同             |
+| ---------------------------------- | -------------------------------------- | ---------------- |
+| 從頭建置並啟動                     | `infra/scripts/infralens.sh bootstrap` | `make bootstrap` |
+| 更新到最新版 tag 並重啟            | `infra/scripts/infralens.sh upgrade`   | `make upgrade`   |
+| 停止所有服務（前端、後端與資料庫） | `infra/scripts/infralens.sh shutdown`  | `make shutdown`  |
+
+**bootstrap** 依序執行：
+
+1. 檢查 Git、Docker（含 Compose v2）、Go 1.25 以上、Node.js、npm、openssl、shasum、curl，以及 Docker 是否已啟動。
+2. 安裝依賴。`package-lock.json` 未變更時略過 `npm ci`。
+3. 建置前端與執行檔。
+4. 啟動資料庫並套用 migration。第一次會建立 `infra/.env` 並產生資料庫密碼。
+5. 沒有管理員時建立管理員 `admin`，在背景啟動服務，並印出網址。
+
+管理員密碼可用 `INFRALENS_ADMIN_PASSWORD` 指定（帳號用 `INFRALENS_ADMIN_USER`）。未指定時會隨機產生，印在畫面上並存於 `infra/run/initial-admin.txt`（僅擁有者可讀）；登入並變更密碼後請刪除此檔。重複執行 bootstrap 不會重建資料或管理員，只會重新建置並重啟服務。
+
+**upgrade** 依序執行：
+
+1. 確認工作目錄沒有未提交的修改。
+2. 從 `origin` 取得 tag，選出最新的 `v*` 版本；也可指定版本，例如 `infralens.sh upgrade v1.2.0` 或 `make upgrade TAG=v1.2.0`。
+3. 切換到該 tag 並建置新版。建置期間舊版服務持續執行；建置失敗時自動切回原版本。
+4. 檢查新版需要的資料表版本，資料庫較新時拒絕降版並切回原版本。
+5. 以 `pg_dump` 備份資料庫至 `infra/backups/`（`NO_BACKUP=1` 可略過）。
+6. 套用 migration。失敗時服務仍以舊版執行，可用備份還原。
+7. 停止舊版、替換執行檔並啟動新版，確認服務回應後完成。
+
+升級後工作目錄停在該 tag（detached HEAD），開發時請以 `git switch` 切回分支。
+
+**shutdown** 停止本專案的所有服務，最後確認沒有遺留：
+
+1. 由腳本啟動的服務。前端頁面與 API 由同一個 `bin/infralens` 程序提供，停止後兩者都不再回應。
+2. 以其他方式從本專案啟動的 InfraLens，例如手動執行的 `./bin/infralens`，或測試工具啟動的服務。
+3. 在本專案目錄執行的 `esbuild` 前端建置監看程序。
+4. 資料庫容器。
+
+程序會先收到 SIGTERM，完成處理中的請求後結束，15 秒內未結束才強制停止。資料保存在 Docker 資料卷，之後以 `infralens.sh start` 啟動。其他目錄（例如另一份 clone）啟動的 InfraLens 不受影響。
+
+其他指令：
+
+| 指令      | 說明                   |
+| --------- | ---------------------- |
+| `start`   | 啟動資料庫與服務       |
+| `stop`    | 只停止服務             |
+| `restart` | 重新啟動服務           |
+| `status`  | 版本、服務與資料庫狀態 |
+| `logs`    | 追蹤服務紀錄           |
+
+服務在背景執行，程序編號與紀錄存放在 `infra/run/`（`infralens.pid`、`infralens.log`、`build.log`），此目錄已列入 `.gitignore`。監聽位址由 `infra/.env` 的 `INFRALENS_ADDR` 設定，預設 `127.0.0.1:8787`。
+
+以下各節說明手動建置與啟動的細節。
+
 ## 1. 系統需求
 
 ### 執行環境

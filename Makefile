@@ -50,3 +50,27 @@ db-gotest: web
 .PHONY: db-e2e
 db-e2e: build
 	infra/scripts/db.sh e2e
+
+# 一指令運行環境（infra/scripts/infralens.sh）
+.PHONY: bootstrap upgrade shutdown start stop restart status
+
+bootstrap:
+	infra/scripts/infralens.sh bootstrap
+
+upgrade:
+	infra/scripts/infralens.sh upgrade $(TAG)
+
+shutdown:
+	infra/scripts/infralens.sh shutdown
+
+start:
+	infra/scripts/infralens.sh start
+
+stop:
+	infra/scripts/infralens.sh stop
+
+restart:
+	infra/scripts/infralens.sh restart
+
+status:
+	infra/scripts/infralens.sh status

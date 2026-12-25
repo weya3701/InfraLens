@@ -40,6 +40,7 @@ load_env() {
   POSTGRES_SUPERUSER="${POSTGRES_SUPERUSER:-postgres}"
   POSTGRES_DB="${POSTGRES_DB:-infralens}"
   POSTGRES_PORT="${POSTGRES_PORT:-5432}"
+  DB_CONTAINER="${INFRALENS_DB_CONTAINER:-infralens-db}"
 }
 
 compose() {
@@ -55,7 +56,7 @@ wait_healthy() {
   log "等待資料庫就緒"
   local i status
   for i in $(seq 1 60); do
-    status="$(docker inspect -f '{{.State.Health.Status}}' infralens-db 2>/dev/null || echo missing)"
+    status="$(docker inspect -f '{{.State.Health.Status}}' "$DB_CONTAINER" 2>/dev/null || echo missing)"
     if [[ "$status" == healthy ]]; then log "資料庫已就緒"; return; fi
     sleep 2
   done
@@ -71,7 +72,7 @@ psql_as() {
     owner) user=infralens_owner; pw="$INFRALENS_OWNER_PASSWORD" ;;
     app)   user=infralens_app;   pw="$INFRALENS_APP_PASSWORD" ;;
     super) user="$POSTGRES_SUPERUSER"; pw="$POSTGRES_SUPERUSER_PASSWORD" ;;
-    *) die "未知帳號：$who（可用 owner、app、super）" ;;
+    *) die "未知帳號：${who}（可用 owner、app、super）" ;;
   esac
   compose exec -T -e PGPASSWORD="$pw" "$SERVICE" \
     psql -h 127.0.0.1 -U "$user" -d "${TARGET_DB:-$POSTGRES_DB}" -v ON_ERROR_STOP=1 "$@"
@@ -88,6 +89,8 @@ cmd_up() {
   require_docker; load_env
   compose up -d "$SERVICE"
   wait_healthy
+  # NO_MIGRATE=1 starts the database only (infralens.sh upgrade backs up first).
+  [[ "${NO_MIGRATE:-}" == 1 ]] && return
   cmd_migrate
   cmd_url
 }
@@ -118,7 +121,7 @@ cmd_psql() {
     owner) user=infralens_owner; pw="$INFRALENS_OWNER_PASSWORD" ;;
     app)   user=infralens_app;   pw="$INFRALENS_APP_PASSWORD" ;;
     super) user="$POSTGRES_SUPERUSER"; pw="$POSTGRES_SUPERUSER_PASSWORD" ;;
-    *) die "未知帳號：$who（可用 owner、app、super）" ;;
+    *) die "未知帳號：${who}（可用 owner、app、super）" ;;
   esac
   compose exec -e PGPASSWORD="$pw" "$SERVICE" psql -h 127.0.0.1 -U "$user" -d "$POSTGRES_DB" "$@"
 }
@@ -245,7 +248,7 @@ cmd_restore() {
 
 cmd_reset() {
   require_docker; load_env
-  confirm "將刪除容器與資料卷 infralens-pgdata，所有資料都會消失。"
+  confirm "將刪除容器與資料卷 ${INFRALENS_DB_VOLUME:-infralens-pgdata}，所有資料都會消失。"
   compose down -v
   cmd_up
 }
