@@ -1,4 +1,4 @@
-schemaVersion: "4.1"
+schemaVersion: "4.2"
 machine:
   customer: ACME
   id: M01
@@ -35,13 +35,13 @@ repositories:
   - {id: models, type: http, base: "https://models.example.com"}
   - {id: gitOps, type: git, base: "https://git.example.com/ops/config.git"}
 resourceLabels:
-  - {id: postgresImage, name: PostgreSQL 映像}
-  - {id: redisImage, name: Redis 映像}
-  - {id: gatewayImage, name: Gateway 映像}
-  - {id: inferImage, name: Inference 映像}
-  - {id: ocrModel, name: OCR 模型}
-  - {id: detectModel, name: Detect 模型}
-  - {id: inferConfig, name: Inference 設定}
+  - {id: postgresImage, deviceId: h, name: PostgreSQL 映像}
+  - {id: redisImage, deviceId: h, name: Redis 映像}
+  - {id: gatewayImage, deviceId: h, name: Gateway 映像}
+  - {id: inferImage, deviceId: h, name: Inference 映像}
+  - {id: ocrModel, deviceId: h, name: OCR 模型}
+  - {id: detectModel, deviceId: h, name: Detect 模型}
+  - {id: inferConfig, deviceId: h, name: Inference 設定}
 artifacts:
   - {id: aPg, resourceLabelIds: [postgresImage], type: image, repositoryId: reg, path: base/postgres,
      version: "16", tag: "16"}

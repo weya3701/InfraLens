@@ -108,7 +108,7 @@ test("resource labels survive deletion and resolve a replacement resource", asyn
   await p.locator('.paper [data-id="aDetect"]').click();
   await button(p, "編輯部署資源").click();
   await expect(
-    p.getByLabel("Detect 模型 (detectModel)", { exact: true }),
+    p.getByLabel("Detect 模型 · APP-01 (detectModel)", { exact: true }),
   ).toBeChecked();
   await button(p, "取消").click();
   await p.getByTitle("刪除", { exact: true }).click();
@@ -122,14 +122,16 @@ test("resource labels survive deletion and resolve a replacement resource", asyn
       .locator("section")
       .filter({ has: p.locator('input[name="key"][value="Detect"]') })
       .last()
-      .getByLabel("Detect 模型 (detectModel)", { exact: true }),
+      .getByLabel("Detect 模型 · APP-01 (detectModel)", { exact: true }),
   ).toBeChecked();
   await button(p, "取消").click();
 
   await p.getByTitle("新增部署資源", { exact: true }).click();
   await p.locator('[name="type"]').selectOption("model");
   await p.locator('[name="repositoryId"]').selectOption("models");
-  await p.getByLabel("Detect 模型 (detectModel)", { exact: true }).check();
+  await p
+    .getByLabel("Detect 模型 · APP-01 (detectModel)", { exact: true })
+    .check();
   await p.locator('[name="path"]').fill("detect/4.0/replacement.onnx");
   await p.locator('[name="version"]').fill("4.0");
   await p.locator('[name="target"]').fill("/models/replacement.onnx");
@@ -162,6 +164,71 @@ test("v3 migration requires reviewing each software instance", async ({
   }
   await expect(p.locator(".state")).toHaveText("規劃稿");
   await expect(p.locator(".paper")).toContainText("Orders");
+});
+test("each device manages its own installations and labels", async ({
+  page: p,
+}) => {
+  const device = (id: string) =>
+    p.locator('.catalog [data-device-id="' + id + '"]');
+  await expect(device("h")).toContainText("Inference 2.3.1");
+  await expect(device("sw")).not.toContainText("Inference");
+  await p.getByTitle("SW-01", { exact: true }).click();
+  await expect(
+    p.getByRole("region", { name: "軟體安裝清單", exact: true }),
+  ).toContainText("尚無軟體安裝");
+  await p.getByTitle("新增資源標籤", { exact: true }).click();
+  await expect(p.locator('[name="deviceId"]')).toHaveValue("SW-01");
+  await expect(p.locator('[name="deviceId"]')).toHaveAttribute("readonly");
+  await p.locator('[name="name"]').fill("交換器設定");
+  const labelId = await p.locator('[name="id"]').inputValue();
+  await apply(p);
+  await button(p, "返回SW-01").click();
+  await p.getByTitle("新增軟體安裝", { exact: true }).click();
+  await expect(p.locator('[name="deviceId"]')).toHaveValue("SW-01");
+  await expect(
+    p.getByLabel("Detect 模型 · APP-01 (detectModel)", { exact: true }),
+  ).toHaveCount(0);
+  await p
+    .getByLabel("交換器設定 · SW-01 (" + labelId + ")", { exact: true })
+    .check();
+  await p.locator('[name="name"]').fill("Switch Agent");
+  await p.locator('[name="version"]').fill("1.0");
+  await p.locator('[name="runtime"]').fill("Embedded");
+  await apply(p);
+  await expect(device("sw")).toContainText("Switch Agent 1.0");
+  await expect(device("sw")).toContainText("交換器設定");
+  await expect(device("h")).not.toContainText("Switch Agent");
+  await button(p, "返回SW-01").click();
+  await expect(
+    p.getByRole("region", { name: "軟體安裝清單", exact: true }),
+  ).toContainText("Switch Agent 1.0");
+  await expect(
+    p.getByRole("region", { name: "資源標籤清單", exact: true }),
+  ).toContainText("交換器設定");
+  await p.getByPlaceholder("搜尋名稱、IP、ID").fill("Switch Agent");
+  await expect(device("sw")).toBeVisible();
+  await expect(device("h")).toHaveCount(0);
+  await p.getByPlaceholder("搜尋名稱、IP、ID").fill("");
+
+  const pending = p.waitForEvent("download");
+  await p.getByText("儲存 YAML", { exact: false }).click();
+  const saved = readFileSync(await (await pending).path());
+  expect(saved.toString()).toContain("4.2");
+  await button(p, "確認已保存").click();
+  await p
+    .locator("input[type=file]")
+    .setInputFiles({
+      name: "devices.yaml",
+      mimeType: "text/plain",
+      buffer: saved,
+    });
+  await p.getByTitle("SW-01", { exact: true }).click();
+  await expect(
+    p.getByRole("region", { name: "軟體安裝清單", exact: true }),
+  ).toContainText("Switch Agent 1.0");
+  await expect(
+    p.getByRole("region", { name: "資源標籤清單", exact: true }),
+  ).toContainText("交換器設定");
 });
 test("cyclic deployment allows draft only", async ({ page: p }) => {
   await p.getByTitle("PostgreSQL 16").click();

@@ -60,9 +60,21 @@ function fields(
   row: Row,
   change: (r: Row) => void,
   parent: Row = row,
+  deviceLocked = false,
 ) {
   const { label } = index(doc);
   return defs(g).map(({ k, t, optional }) => {
+    if (
+      k === "deviceId" &&
+      ["software", "resourceLabels"].includes(g) &&
+      deviceLocked
+    )
+      return (
+        <label key={k}>
+          所屬設備
+          <input name={k} value={label(row.deviceId)} readOnly />
+        </label>
+      );
     if (
       g === "machine" &&
       row.state === "planned" &&
@@ -133,6 +145,12 @@ function fields(
         t === "*keys"
           ? (row.features || []).map((a: Row) => a.key).filter(Boolean)
           : doc[t.slice(1)]
+              .filter(
+                (a: Row) =>
+                  t !== "*resourceLabels" ||
+                  g === "artifacts" ||
+                  a.deviceId === parent.deviceId,
+              )
               .map((a: Row) => a.id)
               .filter((id: string) => id !== parent.id);
       return (
@@ -142,7 +160,7 @@ function fields(
             <small>
               {g === "artifacts"
                 ? "掛上標籤後，會提供給選用此標籤的軟體。刪除資源不影響標籤與軟體需求。"
-                : "依標籤配對部署資源；選用標籤下的所有資源。請先從左側新增資源標籤。"}
+                : "選用此設備的標籤，配對標籤下的所有資源。可返回設備新增資源標籤。"}
             </small>
           )}
           <div className="checks">
@@ -179,11 +197,9 @@ function fields(
           .filter((a: Row) =>
             k === "firewallId"
               ? a.kind === "firewall"
-              : g === "software"
-                ? a.kind === "server"
-                : g === "health"
-                  ? a.protocol === "tcp" && a.softwareId === parent.id
-                  : true,
+              : g === "health"
+                ? a.protocol === "tcp" && a.softwareId === parent.id
+                : true,
           )
           .map((a: Row) => a.id)
       : t.split("|");
@@ -237,7 +253,12 @@ function fields(
     );
   });
 }
-export type Edit = { group: string; id?: string; fresh?: boolean };
+export type Edit = {
+  group: string;
+  id?: string;
+  fresh?: boolean;
+  deviceId?: string;
+};
 export function Editor({
   doc,
   edit,
@@ -253,6 +274,7 @@ export function Editor({
   const [current, set] = useState<Row>(() => {
     if (id) return structuredClone(index(doc).rows[id]);
     const row = blank(g);
+    if (edit.deviceId) row.deviceId = edit.deviceId;
     if (!fresh) {
       let n = 1;
       const { rows } = index(doc);
@@ -283,7 +305,16 @@ export function Editor({
       >
         <div className="scroll">
           <small>＊ 為必填欄位。請勿輸入密碼或權杖。</small>
-          <section>{fields(doc, g, current, set)}</section>
+          <section>
+            {fields(
+              doc,
+              g,
+              current,
+              set,
+              current,
+              Boolean(edit.deviceId || (id && index(doc).rows[id].deviceId)),
+            )}
+          </section>
         </div>
         {error && <pre role="alert">{error}</pre>}
         <footer>
@@ -300,7 +331,7 @@ export function Editor({
 }
 export function empty(machine: Row) {
   return Object.fromEntries([
-    ["schemaVersion", "4.1"],
+    ["schemaVersion", "4.2"],
     ["machine", machine],
     ...schema.groups.map((g) => [g, []]),
   ]) as Doc;

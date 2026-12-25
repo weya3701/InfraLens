@@ -45,7 +45,7 @@ footer,
 .actions,
 h3,
 .search,
-.group > div,
+.group-heading,
 .workspace,
 .seg {
   display: flex;
@@ -235,18 +235,18 @@ h3 button {
 .catalog .scroll {
   padding: 0 9px 12px;
 }
-.group > div {
+.group-heading {
   gap: 0;
 }
-.group > div button:first-child {
+.group-heading button:first-child {
   justify-content: start;
   padding: 9px 6px;
 }
-.group > div button:last-child,
-.group > div button svg:first-child {
+.group-heading button:last-child,
+.group-heading button svg:first-child {
   color: #7488a1;
 }
-.group > div small {
+.group-heading small {
   margin-left: auto;
 }
 .entry {
@@ -256,6 +256,39 @@ h3 button {
   padding: 6px 10px 6px 40px;
   color: #4e637e;
   font-weight: 400;
+}
+.device-entry > .entry {
+  font-weight: 600;
+}
+.device-children {
+  margin: 0 0 10px 20px;
+  border-left: 1px solid var(--line);
+  padding-left: 7px;
+}
+.device-children .entry {
+  padding-left: 8px;
+}
+.device-list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  font-size: 12px;
+  padding: 4px 0;
+}
+.device-list-heading button {
+  padding: 4px;
+  color: var(--blue);
+}
+.device-empty {
+  display: block;
+  padding: 3px 8px 8px;
+}
+.device-management {
+  padding: 0 16px 16px;
+}
+.device-management section {
+  margin-bottom: 18px;
 }
 .entry span {
   white-space: nowrap;
@@ -537,7 +570,7 @@ pre {
   .catalog .scroll {
     padding-inline: 4px;
   }
-  .group > div button {
+  .group-heading button {
     gap: 4px;
   }
   .entry {

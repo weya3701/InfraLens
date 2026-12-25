@@ -132,7 +132,7 @@ func (c *checker) infrastructure() {
 	}
 	for _, s := range c.tables["services"] {
 		if Str(c.ref(s, "softwareId"), "deviceId") != Str(c.ref(c.ref(s, "addressId"), "portId"), "deviceId") {
-			c.bad("V06", s, "addressId", "服務位址不屬於安裝主機")
+			c.bad("V06", s, "addressId", "服務位址不屬於安裝設備")
 		}
 		if num(s, "port") > 65535 {
 			c.bad("V08", s, "port", "超過 65535")
@@ -184,6 +184,11 @@ func validBase(kind, base string) bool {
 }
 func (c *checker) resources() {
 	byLabel := map[string][]string{}
+	for _, label := range c.tables["resourceLabels"] {
+		if Str(label, "deviceId") == "" {
+			c.warn("V10", label, "deviceId", "資源標籤尚未指派設備")
+		}
+	}
 	for _, r := range c.tables["repositories"] {
 		if !validBase(Str(r, "type"), Str(r, "base")) {
 			c.bad("V11", r, "base", "請填 OCI 主機或 HTTPS 來源，不可含憑證、參數或相對路徑")
@@ -256,9 +261,6 @@ func (c *checker) resources() {
 	}
 	for _, s := range c.tables["software"] {
 		id := Str(s, "id")
-		if Str(c.ref(s, "deviceId"), "kind") != "server" {
-			c.bad("V06", s, "deviceId", "僅能安裝在主機")
-		}
 		if slices.Contains(ids(s, "deployAfter"), id) {
 			c.bad("V13", s, "deployAfter", "不可等待自己")
 		}

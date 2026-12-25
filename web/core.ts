@@ -181,6 +181,8 @@ export function index(d: Doc) {
         return label(r.sourceId) + " → " + label(r.targetId);
       case "software":
         return r.name + " " + r.version;
+      case "resourceLabels":
+        return r.name + " · " + (r.deviceId ? label(r.deviceId) : "待指派設備");
       case "addresses":
         return r.ip;
       default:

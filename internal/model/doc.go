@@ -30,7 +30,7 @@ var Fields = map[string]string{
 	"dependencies":   "sourceId:@services targetId:@services",
 	"rules":          "firewallId:@devices src dst protocol:tcp|udp port:int action:allow|deny purpose serviceId?:@services",
 	"repositories":   "type:oci|http|git base",
-	"resourceLabels": "name",
+	"resourceLabels": "name deviceId?:@devices",
 	"artifacts":      "type:image|model|binary|config repositoryId:@repositories resourceLabelIds:*resourceLabels path version tag? revision? digest? target?",
 	"health":         "type:tcp|http|manual serviceId?:@services scheme?:http|https path? expectedStatus?:int expectation?",
 	"features":       "key resourceLabelIds:*resourceLabels",
@@ -114,7 +114,117 @@ func Decode(data []byte) (Document, bool, error) {
 			return nil, false, err
 		}
 	}
+	if d["schemaVersion"] == "4.1" {
+		if err := migrateDeviceLabels(d); err != nil {
+			return nil, false, err
+		}
+	}
 	return d, old, nil
+}
+
+// Keep resource matching intact while giving each consuming device its own
+// label. Unused legacy labels remain unassigned until the user chooses a device.
+func migrateDeviceLabels(d Document) error {
+	used := map[string]bool{}
+	for _, g := range Groups {
+		for _, x := range list(d, g) {
+			used[Str(row(x), "id")] = true
+		}
+	}
+	users := map[string]map[string]bool{}
+	for _, x := range list(d, "software") {
+		s := row(x)
+		refs := ids(s, "resourceLabelIds")
+		for _, f := range list(s, "features") {
+			refs = append(refs, ids(row(f), "resourceLabelIds")...)
+		}
+		for _, label := range refs {
+			if users[label] == nil {
+				users[label] = map[string]bool{}
+			}
+			users[label][Str(s, "deviceId")] = true
+		}
+	}
+	labels := []any{}
+	assignments := map[string]map[string]string{}
+	for _, x := range list(d, "resourceLabels") {
+		label := row(x)
+		if label == nil {
+			return fmt.Errorf("舊檔資源標籤格式錯誤")
+		}
+		if _, exists := label["deviceId"]; exists {
+			return fmt.Errorf("4.1 舊檔標籤已有 deviceId，無法安全轉換")
+		}
+		id := Str(label, "id")
+		devices := []string{}
+		for device := range users[id] {
+			devices = append(devices, device)
+		}
+		sort.Strings(devices)
+		assignments[id] = map[string]string{}
+		if len(devices) == 0 {
+			labels = append(labels, label)
+		}
+		for i, device := range devices {
+			copy := Row{}
+			for k, v := range label {
+				copy[k] = v
+			}
+			key := id
+			if i > 0 {
+				n := len(labels) + 1
+				key = fmt.Sprintf("deviceLabel%d", n)
+				for used[key] {
+					n++
+					key = fmt.Sprintf("deviceLabel%d", n)
+				}
+				used[key] = true
+			}
+			copy["id"], copy["deviceId"] = key, device
+			labels = append(labels, copy)
+			assignments[id][device] = key
+		}
+	}
+	remap := func(r Row, device string, all bool) {
+		if _, ok := r["resourceLabelIds"].([]any); !ok {
+			return // Leave malformed input for the regular validator.
+		}
+		refs := []any{}
+		for _, x := range list(r, "resourceLabelIds") {
+			id, ok := x.(string)
+			if !ok {
+				refs = append(refs, x)
+				continue
+			}
+			if all && len(assignments[id]) > 0 {
+				keys := []string{}
+				for _, key := range assignments[id] {
+					keys = append(keys, key)
+				}
+				sort.Strings(keys)
+				for _, key := range keys {
+					refs = append(refs, key)
+				}
+			} else if key := assignments[id][device]; key != "" {
+				refs = append(refs, key)
+			} else {
+				refs = append(refs, id)
+			}
+		}
+		r["resourceLabelIds"] = refs
+	}
+	for _, x := range list(d, "software") {
+		s := row(x)
+		remap(s, Str(s, "deviceId"), false)
+		for _, f := range list(s, "features") {
+			remap(row(f), Str(s, "deviceId"), false)
+		}
+	}
+	for _, x := range list(d, "artifacts") {
+		remap(row(x), "", true)
+	}
+	d["resourceLabels"], d["schemaVersion"] = labels, "4.2"
+	return nil
 }
 
 // Each old resource gets a stable label. Preserve dangling requirements as labels
@@ -253,8 +363,8 @@ func Analyze(d Document) Report {
 	c.Required = map[string][]string{}
 	c.Issues = []Issue{}
 	c.Stages = [][]string{}
-	if d["schemaVersion"] != "4.1" {
-		c.bad("V01", nil, "schemaVersion", "只接受 4.1，舊檔請由開啟 YAML 升級")
+	if d["schemaVersion"] != "4.2" {
+		c.bad("V01", nil, "schemaVersion", "只接受 4.2，舊檔請由開啟 YAML 升級")
 	}
 	allowed := map[string]bool{"machine": true, "schemaVersion": true}
 	for _, g := range Groups {
@@ -387,6 +497,8 @@ func (c *checker) validateFields(parent, r Row, group, prefix string) {
 						code = "V13"
 					}
 					c.bad(code, parent, path, "引用不存在或類型錯誤："+val)
+				} else if t == "*resourceLabels" && c.groups[Str(parent, "id")] == "software" && Str(c.byID[val], "deviceId") != Str(parent, "deviceId") {
+					c.bad("V10", parent, path, "資源標籤不屬於此設備："+val)
 				}
 				if val == "" || seen[val] {
 					code := "V12"
