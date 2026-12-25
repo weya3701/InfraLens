@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -177,4 +178,100 @@ RETURNING id`, customer).Scan(&customerID)
 	}
 	m.Role = RoleAdmin
 	return m, draftID, tx.Commit(ctx)
+}
+
+var (
+	// ErrMachineLive rejects deleting a machine that has a live revision.
+	ErrMachineLive = errors.New("機台已上線，須先由核准者退回規劃階段才能刪除")
+	// ErrMachineNotLive rejects reverting a machine without a live revision.
+	ErrMachineNotLive = errors.New("機台尚未上線，不需退回")
+)
+
+// lockMachine locks an active machine row and returns its live revision.
+func lockMachine(ctx context.Context, tx pgx.Tx, id string) (live *string, err error) {
+	err = tx.QueryRow(ctx, `SELECT live_revision_id FROM machines WHERE id = $1 AND archived_at IS NULL FOR UPDATE`, id).Scan(&live)
+	return live, notFound(err)
+}
+
+// Unpublish takes a live machine back to the planning stage: it clears the
+// live revision so the machine can be deleted. Frozen revisions stay in the
+// history; open drafts based on the old live revision can no longer go live.
+// Only approvers may do this, and the reason is recorded in the audit log.
+func (s *Store) Unpublish(ctx context.Context, actor Actor, id, reason string) (Machine, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Machine{}, err
+	}
+	defer tx.Rollback(ctx)
+	role, err := require(ctx, tx, actor, id, RoleApprover)
+	if err != nil {
+		return Machine{}, err
+	}
+	live, err := lockMachine(ctx, tx, id)
+	if err != nil {
+		return Machine{}, err
+	}
+	if live == nil {
+		return Machine{}, ErrMachineNotLive
+	}
+	var no int
+	if err := tx.QueryRow(ctx, `SELECT revision_no FROM revisions WHERE id = $1`, *live).Scan(&no); err != nil {
+		return Machine{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE machines SET live_revision_id = NULL WHERE id = $1`, id); err != nil {
+		return Machine{}, err
+	}
+	if err := audit(ctx, tx, actor.ID, id, "machine.unpublish", map[string]any{
+		"revisionId": *live, "revisionNo": no, "reason": reason,
+	}); err != nil {
+		return Machine{}, err
+	}
+	m, err := scanMachine(tx.QueryRow(ctx, machineColumns+` WHERE m.id = $1`, id))
+	if err != nil {
+		return Machine{}, err
+	}
+	m.Role = role
+	return m, tx.Commit(ctx)
+}
+
+// DeleteMachine removes a machine that is still a draft or in planning (has
+// no live revision). Revisions and the audit log are append-only, so the
+// machine is archived rather than deleted: it disappears from every listing,
+// its open drafts are closed and its code can be registered again. Only
+// admins manage machines.
+func (s *Store) DeleteMachine(ctx context.Context, actor Actor, id string) error {
+	if err := requireAdmin(&actor); err != nil {
+		return err
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	live, err := lockMachine(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if live != nil {
+		return ErrMachineLive
+	}
+	var customer, code string
+	if err := tx.QueryRow(ctx, `
+SELECT c.name, m.code FROM machines m JOIN customers c ON c.id = m.customer_id
+WHERE m.id = $1`, id).Scan(&customer, &code); err != nil {
+		return err
+	}
+	closed, err := tx.Exec(ctx, `UPDATE drafts SET closed_at = now() WHERE machine_id = $1 AND closed_at IS NULL`, id)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE machines SET archived_at = now() WHERE id = $1`, id); err != nil {
+		return err
+	}
+	if err := audit(ctx, tx, actor.ID, id, "machine.delete", map[string]any{
+		"customer": customer, "code": code, "closedDrafts": closed.RowsAffected(),
+	}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

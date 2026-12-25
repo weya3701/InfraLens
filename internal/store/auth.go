@@ -351,7 +351,7 @@ func (s *Store) ListCustomers(ctx context.Context, actor Actor) ([]Customer, err
 	}
 	rows, err := s.pool.Query(ctx, `
 SELECT c.id, c.name,
-       (SELECT count(*) FROM machines m WHERE m.customer_id = c.id)::int,
+       (SELECT count(*) FROM machines m WHERE m.customer_id = c.id AND m.archived_at IS NULL)::int,
        (SELECT count(*) FROM memberships ms WHERE ms.customer_id = c.id)::int
 FROM customers c ORDER BY c.name`)
 	if err != nil {

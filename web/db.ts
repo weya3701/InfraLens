@@ -244,6 +244,11 @@ export const db = {
       doc,
       title,
     }),
+  /** Deletes a machine that has no live version (admins only). */
+  deleteMachine: (id: string) => call<{}>("DELETE", "/api/machines/" + id),
+  /** Takes a live machine back to planning so it can be deleted (approvers). */
+  unpublish: (id: string, reason: string) =>
+    call<Machine>("POST", "/api/machines/" + id + "/unpublish", { reason }),
   createDraft: (machineId: string, title: string, doc?: Doc) =>
     call<Draft>("POST", "/api/machines/" + machineId + "/drafts", {
       title,
