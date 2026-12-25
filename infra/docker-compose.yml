@@ -1,11 +1,11 @@
 # InfraLens 開發用 PostgreSQL。
 # 請透過 infra/scripts/db.sh 操作，它會先準備 infra/.env 再呼叫 docker compose。
-name: infralens
+name: ${INFRALENS_PROJECT:-infralens}
 
 services:
   db:
     image: ${POSTGRES_IMAGE:-postgres:18.7}
-    container_name: infralens-db
+    container_name: ${INFRALENS_DB_CONTAINER:-infralens-db}
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_SUPERUSER:-postgres}
@@ -42,4 +42,4 @@ services:
 
 volumes:
   pgdata:
-    name: infralens-pgdata
+    name: ${INFRALENS_DB_VOLUME:-infralens-pgdata}

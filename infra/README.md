@@ -9,6 +9,12 @@ Go 服務設定 `DATABASE_URL` 後會連線並提供 `/api/*`，介面也會切�
 - Docker Desktop（或 Docker Engine）與 Docker Compose v2
 - macOS 或 Linux 的 bash、openssl、shasum
 
+## 一指令操作
+
+`infra/scripts/infralens.sh bootstrap | upgrade | shutdown` 分別負責從頭建置啟動、升級到最新 tag，以及停止服務與資料庫。詳見 [docs/installation.md](../docs/installation.md#快速開始一指令操作)。
+
+同一台主機要執行多套環境時，可在 `infra/.env` 設定 `INFRALENS_PROJECT`、`INFRALENS_DB_CONTAINER`、`INFRALENS_DB_VOLUME`、`POSTGRES_PORT` 與 `INFRALENS_ADDR`，避免容器、資料卷與連接埠衝突。
+
 ## 快速開始
 
 ```sh

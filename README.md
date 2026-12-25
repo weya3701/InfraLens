@@ -4,7 +4,7 @@
 
 用表單描述一位客戶的一台機台。InfraLens 會從同一份 YAML 產生各團隊需要的架構圖、部署清單和前置順序。位置由程式計算，沒有手動拉線或調整節點座標的步驟。
 
-> 安裝與啟動步驟見 [docs/installation.md](docs/installation.md)；資料庫模式的管理員操作見 [docs/admin-guide.md](docs/admin-guide.md)。
+> 一指令建置並啟動資料庫模式：`infra/scripts/infralens.sh bootstrap`（升級 `upgrade`、停止 `shutdown`）。安裝與啟動步驟見 [docs/installation.md](docs/installation.md)；資料庫模式的管理員操作見 [docs/admin-guide.md](docs/admin-guide.md)。
 
 ## 執行
 
