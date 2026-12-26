@@ -149,6 +149,8 @@ DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disa
 
 ### API
 
+完整的 OpenAPI 3.1 規格見 [docs/openapi.yaml](../docs/openapi.yaml)，可匯入 Swagger UI、Postman 或程式碼產生器。`go test` 會檢查規格與實際註冊的路由一致。
+
 `/api/status` 與 `/api/login` 以外的端點都須登入（否則回傳 401）。所有寫入請求須帶 `X-InfraLens: 1` 標頭，主體上限 4 MiB。
 
 | 方法與路徑 | 說明 |
