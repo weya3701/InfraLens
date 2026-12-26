@@ -134,6 +134,29 @@ func CheckOrder(d Document, ids []string) []Issue {
 	return out
 }
 
+// CheckRelease validates a release freeze, the software deployment baseline
+// that pipelines read. It changes no status, so it needs only a valid document
+// without deployment cycles. Warnings (for example unpinned digests) are kept
+// so the approver sees what a strict pipeline would reject.
+func CheckRelease(d Document) []Issue {
+	out, report := blocking(d)
+	if len(out) > 0 {
+		return out
+	}
+	if len(report.Cycles) > 0 {
+		out = append(out, issue("L30", "", "deployAfter", "存在部署循環，不能發佈", false))
+	}
+	if len(list(d, "software")) == 0 {
+		out = append(out, issue("L31", "", "software", "沒有軟體安裝，無需發佈", false))
+	}
+	for _, i := range report.Issues {
+		if i.Warning {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
 // ApplyOrder marks the selected items as ordered.
 func ApplyOrder(d Document, ids []string) {
 	rows := lifecycleRows(d)

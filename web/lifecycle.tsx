@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   PackageCheck,
   Rocket,
+  Send,
 } from "lucide-react";
 import {
   type Doc,
@@ -350,6 +351,88 @@ export function ActivateDialog({
           >
             <Rocket />
             確認上線
+          </button>
+        </footer>
+      </form>
+    </Modal>
+  );
+}
+
+/** Freezes a release: the software deployment baseline that pipelines read. */
+export function ReleaseDialog({
+  doc,
+  remote,
+  close,
+  done,
+}: {
+  doc: Doc;
+  remote: Remote;
+  close: () => void;
+  done: (r: OrderResult) => void;
+}) {
+  const [releaseRef, setReleaseRef] = useState("");
+  const [busy, wait] = useState(false);
+  const [error, fail] = useState("");
+  const check = useCheck(
+    () => db.release(remote.id, remote.saveNo, releaseRef, true),
+    [releaseRef],
+  );
+  return (
+    <Modal title="發佈凍版" close={close}>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          wait(true);
+          try {
+            done(await db.release(remote.id, remote.saveNo, releaseRef, false));
+          } catch (err) {
+            fail(err instanceof Error ? err.message : String(err));
+          } finally {
+            wait(false);
+          }
+        }}
+      >
+        <div className="scroll lifecycle">
+          <p>
+            保存一份不可修改的軟體部署基準，供 Deploy pipeline 以 API
+            權杖讀取部署計畫。不改變機櫃與設備狀態，草稿保持開啟；部署完成並現場核對後，再以「上線」記錄現況。
+          </p>
+          <label>
+            發佈單號 <em>*</em>
+            <input
+              value={releaseRef}
+              onChange={(e) => setReleaseRef(e.target.value)}
+              required
+              maxLength={200}
+              placeholder="REL-2026-001"
+            />
+          </label>
+          <b>檢查</b>
+          {check.error ? (
+            <p className="db-error">{check.error}</p>
+          ) : (
+            <Issues doc={doc} issues={check.result?.issues} ok="可以發佈" />
+          )}
+          <small className="hint">
+            提醒不阻擋發佈；pipeline 以嚴格模式讀取時，未鎖定 digest
+            的資源會被拒絕。
+          </small>
+          {error && (
+            <p role="alert" className="db-error">
+              {error}
+            </p>
+          )}
+        </div>
+        <footer>
+          <button type="button" onClick={close}>
+            取消
+          </button>
+          <button
+            className="primary"
+            disabled={busy || !check.result || blocking(check.result.issues)}
+          >
+            <Send />
+            凍結發佈版本
           </button>
         </footer>
       </form>

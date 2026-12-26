@@ -20,6 +20,7 @@ import {
   type Revision,
   type User,
   can,
+  revisionKind,
   roleTerms,
 } from "./db";
 
@@ -319,10 +320,7 @@ export function DatabaseDialog({
                           <div className="draft-row" key={r.id}>
                             <div className="grow">
                               <b>
-                                第 {r.no} 版 ·{" "}
-                                {r.kind === "order"
-                                  ? "下單基準 " + (r.orderRef || "")
-                                  : "上線"}
+                                第 {r.no} 版 · {revisionKind(r)}
                                 {r.id === m.liveRevisionId && "（目前線上）"}
                               </b>
                               <small>

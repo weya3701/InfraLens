@@ -3,6 +3,7 @@ import { Plus, Trash2, UserPlus } from "lucide-react";
 import { Modal } from "./editor";
 import { Resources } from "./catalog";
 import { DeviceKinds } from "./kinds";
+import { ApiTokens } from "./tokens";
 import {
   db,
   roleTerms,
@@ -368,11 +369,11 @@ function Members() {
   );
 }
 
-/** Admin-only management of accounts, memberships and the resource catalog. */
+/** Admin-only management of accounts, memberships, the resource catalog, device kinds and API tokens. */
 export function AdminDialog({ me, close }: { me: User; close: () => void }) {
-  const [tab, setTab] = useState<"users" | "members" | "resources" | "kinds">(
-    "users",
-  );
+  const [tab, setTab] = useState<
+    "users" | "members" | "resources" | "kinds" | "tokens"
+  >("users");
   return (
     <Modal title="系統管理" close={close}>
       <div className="scroll admin">
@@ -401,6 +402,12 @@ export function AdminDialog({ me, close }: { me: User; close: () => void }) {
           >
             設備類別
           </button>
+          <button
+            className={tab === "tokens" ? "on" : ""}
+            onClick={() => setTab("tokens")}
+          >
+            API 權杖
+          </button>
         </div>
         {tab === "users" ? (
           <Users me={me} />
@@ -408,8 +415,10 @@ export function AdminDialog({ me, close }: { me: User; close: () => void }) {
           <Members />
         ) : tab === "resources" ? (
           <Resources />
-        ) : (
+        ) : tab === "kinds" ? (
           <DeviceKinds />
+        ) : (
+          <ApiTokens />
         )}
       </div>
     </Modal>

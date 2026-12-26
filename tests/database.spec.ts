@@ -549,3 +549,61 @@ test("admin adds a device kind that behaves like its base kind", async ({
   await p.getByTitle("FW-01", { exact: true }).click();
   await expect(p.locator(".properties")).toContainText("WAF " + stamp);
 });
+
+test("approver freezes a release; a pipeline token reads its deploy plan", async ({
+  page: p,
+}) => {
+  const customer = "E2E-release-" + Date.now();
+  await createDraft(p, customer);
+
+  // 發佈凍版：提醒不阻擋，草稿保持開啟並多一次儲存
+  await button(p, "發佈").click();
+  const dialog = p.locator("dialog[open]");
+  await expect(dialog).toContainText("請填寫發佈單號");
+  await dialog.getByLabel("發佈單號").fill("REL-E2E");
+  await expect(dialog).toContainText("未鎖定 digest");
+  await button(p, "凍結發佈版本").click();
+  await expect(p.locator(".draft-badge")).toHaveText("首次建置 · 第 2 次儲存");
+
+  // 系統管理 → API 權杖：限定此客戶，權杖只顯示一次
+  await button(p, "系統管理").click();
+  const admin = p.locator("dialog[open]", { hasText: "系統管理" });
+  await admin.getByRole("button", { name: "API 權杖", exact: true }).click();
+  await admin.locator('[name="token-name"]').fill("pipeline-e2e");
+  await admin
+    .locator('[name="token-customer"]')
+    .selectOption({ label: customer });
+  await button(p, "建立權杖").click();
+  const secret = await admin.locator(".token-secret code").innerText();
+  expect(secret).toMatch(/^ilk_/);
+  await expect(admin.locator(".admin-table")).toContainText("pipeline-e2e");
+  await admin.getByLabel("關閉").click();
+
+  // pipeline：以客戶與代號找到機台，讀取最新發佈版本的部署計畫
+  const auth = { headers: { Authorization: "Bearer " + secret } };
+  const machine = await (
+    await p.request.get(
+      "/api/v1/machines/by-code/" + encodeURIComponent(customer) + "/M01",
+      auth,
+    )
+  ).json();
+  const { revisions } = await (
+    await p.request.get(
+      "/api/v1/machines/" + machine.id + "/revisions?kind=release",
+      auth,
+    )
+  ).json();
+  expect(revisions[0].ref).toBe("REL-E2E");
+  const plan = await (
+    await p.request.get("/api/v1/revisions/" + revisions[0].id + "/plan", auth)
+  ).json();
+  expect(plan.stages).toEqual([["pg", "redis"], ["infer"], ["gate"]]);
+
+  await button(p, "機台清單").click();
+  await list(p)
+    .locator(".machine-row", { hasText: customer + " / M01" })
+    .click();
+  await expect(list(p).locator(".revisions")).toContainText(
+    "第 1 版 · 發佈 REL-E2E",
+  );
+});

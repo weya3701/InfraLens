@@ -137,6 +137,8 @@ DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disa
 
 **退回規劃與刪除**：已上線的機台不能刪除，須先由核准者「退回規劃」（填寫原因，寫入稽核 `machine.unpublish`）清除線上版本；版本紀錄保留，退回前開啟的草稿不能再上線。尚無線上版的機台可由管理員刪除，實際上是設定 `machines.archived_at` 封存，並寫入稽核 `machine.delete`；刪除後同客戶同代號可重新登錄。
 
+**發佈凍版**：核准者把草稿凍結為發佈版本（`revisions.kind = release`，發佈單號存於 `order_ref`），作為軟體部署基準給 Deploy pipeline 讀取。不改變狀態、不切換線上版本、不關閉草稿，草稿新增一次儲存；有部署循環或沒有軟體安裝時不能發佈。稽核動作 `release.freeze`。
+
 草稿建立後若線上版已被其他草稿更新，上線會回傳 409，須由目前線上版重新建立草稿；逐物件合併尚未實作。
 
 **中央部署資源目錄**（`catalog_items`）：儲存庫與部署資源由管理員集中維護。機台文件的部署標籤只列出資源 ID，文件中的 `repositories`、`artifacts` 是快照：讀取或儲存草稿時依目錄重新帶入，標籤引用的資源已從目錄刪除時會自動移除；下單與上線時快照隨版本凍結。以文件建立草稿或登錄機台時，文件內的資源會併入目錄（內容相同視為同一項）；4.4 以前格式的草稿第一次讀取時同樣轉換。
@@ -169,7 +171,11 @@ DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disa
 | `PUT /api/drafts/{id}` | `{"saveNo","doc"}` 儲存。序號不是最新回傳 409 與 `current`（他人最新內容）；驗證失敗回傳 422 與 `report`。兩者都不寫入 |
 | `POST /api/drafts/{id}/order` | `{"saveNo","orderRef","items","dryRun"}` 下單凍版。`dryRun` 只回傳 `issues`；正式執行回傳 201 與新的 `draft`、`revision`；未通過檢查回傳 422 |
 | `POST /api/drafts/{id}/activate` | `{"saveNo","items","verifiedBy","verifiedAt","evidence","dryRun"}` 上線。回傳 `issues` 與 `changes`（與下單基準的差異）；正式執行另回傳 `revision`、`machine`。草稿來源已過期回傳 409 |
+| `POST /api/drafts/{id}/release` | 核准者：`{"saveNo","releaseRef","dryRun"}` 發佈凍版。`dryRun` 只回傳 `issues`（含提醒）；正式執行回傳 201 與新的 `draft`、`revision`；未通過檢查回傳 422 |
 | `GET /api/revisions/{id}` | 讀取凍結版本（含校驗碼檢查） |
+| `GET /api/tokens` | 管理員：API 權杖清單（不含權杖本身） |
+| `POST /api/tokens` | 管理員：`{"name","customerId"?,"expiresAt"?}` 建立權杖；`customerId` 省略為所有客戶，`expiresAt` 為含時區的 RFC 3339。回傳 201 與 `token`、`secret`（只此一次） |
+| `DELETE /api/tokens/{id}` | 管理員：撤銷權杖，立即失效 |
 | `GET /api/catalog` | 中央部署資源目錄：`repositories`、`artifacts` 與各資源的 `sources`；登入即可讀取 |
 | `PUT /api/catalog/{kind}/{id}` | 管理員：`kind` 為 `repositories` 或 `artifacts`，主體為該項欄位，建立或取代；驗證失敗回傳 422，ID 已被另一類使用回傳 409 |
 | `DELETE /api/catalog/{kind}/{id}` | 管理員：刪除目錄項目；仍有部署資源使用的儲存庫回傳 409 |
@@ -178,6 +184,31 @@ DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disa
 | `DELETE /api/device-kinds/{id}` | 管理員：刪除自訂類別；已使用的文件保留快照中的定義 |
 
 離線模式下，`/api/status` 以外的端點回傳 503。
+
+### API v1（部署對接）
+
+給 Deploy pipeline 與外部服務使用，全部唯讀。以 `Authorization: Bearer <權杖>` 驗證（不接受工作階段 Cookie，也不需要 `X-InfraLens` 標頭）；權杖由管理員在「系統管理 → API 權杖」建立，可限定一位客戶，範圍外的機台與版本一律回傳 404。缺少或無效的權杖回傳 401。
+
+| 方法與路徑 | 說明 |
+| --- | --- |
+| `GET /api/v1/machines?customer=` | 權杖可讀的機台：`id`、`customer`、`code`、`liveRevisionId`、`liveRevisionNo` |
+| `GET /api/v1/machines/by-code/{customer}/{code}` | 以客戶名稱與機台代號查詢（名稱須 URL 編碼） |
+| `GET /api/v1/machines/{id}` | 單一機台 |
+| `GET /api/v1/machines/{id}/revisions?kind=` | 版本清單，新到舊；`kind` 為 `order`、`release` 或 `live`。`ref` 為訂單或發佈單號 |
+| `GET /api/v1/revisions/{id}` | 版本中繼資料（含 `sha256`）與文件；`?format=yaml` 只回傳 YAML 文件 |
+| `GET /api/v1/revisions/{id}/plan` | 部署計畫：`stages`（分層，同層可平行）、`software`（版本、執行環境、所在設備、前置、啟用功能、需要的部署資源與拉取參照 `ref`、服務端點與其呼叫對象、可直接使用的健康檢查 `url`）、`cycles`、`blocked`、`warnings`。`?device=` 只列該設備；`?strict=true` 在有部署循環或資源未鎖定 digest 時回傳 422 與 `issues` |
+| `GET /api/v1/revisions/{id}/hosts` | 主機清單：設備規格、狀態、所有位址（網段、區域、CIDR、閘道、VLAN）與其上的軟體；`?format=ansible` 輸出 Ansible YAML inventory（群組 `kind_<類別>`、`software_<軟體>`，`ansible_host` 取第一個位址） |
+
+版本內容不會變動，`/api/v1/revisions/*` 回傳 `ETag`；帶 `If-None-Match` 且相同時回傳 304。
+
+```sh
+TOKEN=ilk_...   # 存在 CI 的機密變數
+BASE=https://infralens.example.com
+M=$(curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/machines/by-code/ACME/M01" | jq -r .id)
+R=$(curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/machines/$M/revisions?kind=release" | jq -r '.revisions[0].id')
+curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/revisions/$R/plan?strict=true" > plan.json
+curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/revisions/$R/hosts?format=ansible" > inventory.yml
+```
 
 ## 注意事項
 

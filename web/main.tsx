@@ -42,6 +42,7 @@ import {
   CloudUpload,
   PackageCheck,
   Rocket,
+  Send,
   KeyRound,
   LogOut,
   Shield,
@@ -74,7 +75,7 @@ import {
 import { type Edit, Modal, Editor, empty } from "./editor";
 import { diagram, exportImages } from "./diagram";
 import { DatabaseDialog } from "./database";
-import { ActivateDialog, OrderDialog } from "./lifecycle";
+import { ActivateDialog, OrderDialog, ReleaseDialog } from "./lifecycle";
 import { LoginScreen, PasswordDialog, ReloginDialog } from "./auth";
 import { AdminDialog } from "./admin";
 import {
@@ -91,6 +92,7 @@ import {
   type Revision,
   type User,
   can,
+  revisionKind,
   roleTerms,
   unauthorized,
 } from "./db";
@@ -350,7 +352,7 @@ function App({
     // In database mode the machine list opens first unless a draft is open.
     [browsing, browse] = useState(database && !initialRemote),
     [conflict, setConflict] = useState<Draft>();
-  const [step, setStep] = useState<"order" | "activate">(),
+  const [step, setStep] = useState<"order" | "release" | "activate">(),
     [activated, setActivated] = useState<{
       revision: Revision;
       machineId: string;
@@ -473,8 +475,8 @@ function App({
       wait(false);
     }
   }
-  // Order freeze and activation work on the saved draft, so save first.
-  async function startStep(next: "order" | "activate") {
+  // Freezes and activation work on the saved draft, so save first.
+  async function startStep(next: "order" | "release" | "activate") {
     if (dirty && !(await saveRemote())) return;
     setStep(next);
   }
@@ -896,6 +898,14 @@ function App({
                 </button>
                 <button
                   disabled={!!pending.length || loading}
+                  onClick={() => startStep("release")}
+                  title="凍結軟體部署基準，供 Deploy pipeline 讀取"
+                >
+                  <Send />
+                  發佈
+                </button>
+                <button
+                  disabled={!!pending.length || loading}
                   onClick={() => startStep("activate")}
                   title="將已安裝的項目上線"
                 >
@@ -1300,7 +1310,7 @@ function App({
                 "已載入第 " +
                   rev.no +
                   " 版（" +
-                  (rev.kind === "order" ? "下單基準" : "上線") +
+                  revisionKind(rev).trim() +
                   "）的離線副本",
               ).catch((e) => fail(String(e)));
             });
@@ -1318,6 +1328,21 @@ function App({
               openDraft(
                 r.draft,
                 "已凍結下單基準第 " + r.revision.no + " 版，草稿",
+              ).catch((e) => fail(String(e)));
+          }}
+        />
+      )}
+      {step === "release" && remote && (
+        <ReleaseDialog
+          doc={d}
+          remote={remote}
+          close={() => setStep(undefined)}
+          done={(r) => {
+            setStep(undefined);
+            if (r.draft && r.revision)
+              openDraft(
+                r.draft,
+                "已凍結發佈版本第 " + r.revision.no + " 版，草稿",
               ).catch((e) => fail(String(e)));
           }}
         />

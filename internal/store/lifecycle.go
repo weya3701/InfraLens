@@ -93,22 +93,33 @@ func listRevisions(ctx context.Context, q interface {
 
 // GetRevision returns a frozen revision after verifying its checksum.
 func (s *Store) GetRevision(ctx context.Context, actor Actor, id string) (Revision, error) {
+	r, _, err := s.readRevision(ctx, id, func(machineID string) error {
+		_, err := require(ctx, s.pool, actor, machineID, RoleViewer)
+		return err
+	})
+	return r, err
+}
+
+// readRevision loads a revision, lets allow check access to its machine, then
+// verifies the stored checksum and upgrades the document. It also returns the
+// checksum, which clients may use as an ETag.
+func (s *Store) readRevision(ctx context.Context, id string, allow func(machineID string) error) (Revision, []byte, error) {
 	var raw, sum []byte
 	query := strings.Replace(revisionColumns, "\nFROM revisions r", ", r.document, r.sha256\nFROM revisions r", 1)
 	r, err := scanRevision(s.pool.QueryRow(ctx, query+` WHERE r.id = $1`, id), &raw, &sum)
 	if err != nil {
-		return Revision{}, notFound(err)
+		return Revision{}, nil, notFound(err)
 	}
-	if _, err := require(ctx, s.pool, actor, r.MachineID, RoleViewer); err != nil {
-		return Revision{}, err
+	if err := allow(r.MachineID); err != nil {
+		return Revision{}, nil, err
 	}
 	got, err := checksum(raw)
 	if err != nil || !bytes.Equal(got, sum) {
 		log.Printf("revision %s checksum mismatch", id)
-		return Revision{}, ErrChecksum
+		return Revision{}, nil, ErrChecksum
 	}
 	r.Document, err = upgraded(raw)
-	return r, err
+	return r, sum, err
 }
 
 // lockForLifecycle locks the machine first, then the draft, the same order
@@ -213,6 +224,67 @@ func (s *Store) Order(ctx context.Context, actor Actor, draftID string, saveNo i
 	}
 	if err := audit(ctx, tx, userID, st.machineID, "order.freeze", map[string]any{
 		"draftId": draftID, "revisionNo": revNo, "orderRef": orderRef, "items": items,
+	}); err != nil {
+		return OrderResult{}, err
+	}
+	d, err := getDraft(ctx, tx, userID, draftID)
+	if err != nil {
+		return OrderResult{}, err
+	}
+	d.Role = role
+	rev, err := scanRevision(tx.QueryRow(ctx, revisionColumns+` WHERE r.id = $1`, revID))
+	if err != nil {
+		return OrderResult{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return OrderResult{}, err
+	}
+	return OrderResult{Issues: issues, Draft: &d, Revision: &rev}, nil
+}
+
+// Release freezes a software deployment baseline from the draft: an
+// immutable release revision that pipelines read through /api/v1. Statuses
+// and the live revision are untouched and the draft stays open; like an order
+// freeze it writes a new save holding the frozen resource snapshot.
+func (s *Store) Release(ctx context.Context, actor Actor, draftID string, saveNo int, releaseRef string, dryRun bool) (OrderResult, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return OrderResult{}, err
+	}
+	defer tx.Rollback(ctx)
+	role, err := requireDraft(ctx, tx, actor, draftID, RoleApprover)
+	if err != nil {
+		return OrderResult{}, err
+	}
+	userID := actor.ID
+	st, _, err := lockForLifecycle(ctx, tx, userID, draftID, saveNo)
+	if err != nil {
+		return OrderResult{}, err
+	}
+	issues := model.CheckRelease(st.doc)
+	releaseRef = strings.TrimSpace(releaseRef)
+	if releaseRef == "" || len(releaseRef) > 200 {
+		issues = append(issues, model.Issue{Code: "L32", Path: "releaseRef", Message: "請填寫發佈單號"})
+	}
+	if dryRun {
+		return OrderResult{Issues: issues}, nil
+	}
+	if blockingIssues(issues) {
+		return OrderResult{}, &LifecycleError{Issues: issues}
+	}
+	body, version, err := prepare(st.customer, st.code, st.doc)
+	if err != nil {
+		return OrderResult{}, err
+	}
+	revID, revNo, err := insertRevision(ctx, tx, st, "release", st.baseRevisionID, &releaseRef, version, body, nil, userID)
+	if err != nil {
+		return OrderResult{}, err
+	}
+	if err := writeSave(ctx, tx, draftID, st.saveNo+1, version, body, userID); err != nil {
+		return OrderResult{}, err
+	}
+	if err := audit(ctx, tx, userID, st.machineID, "release.freeze", map[string]any{
+		"draftId": draftID, "revisionNo": revNo, "releaseRef": releaseRef,
 	}); err != nil {
 		return OrderResult{}, err
 	}
