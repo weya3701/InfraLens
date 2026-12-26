@@ -69,7 +69,7 @@
 
 ## 資料庫模式
 
-多人編輯與凍版功能以 PostgreSQL 18 保存資料。設定 `DATABASE_URL`（或 `-database-url`）後，程式啟動時會連線並檢查資料表版本，使用者須以帳號密碼登入，並依客戶授權的角色（檢視者、編輯者、核准者）操作；登入後先顯示機台清單，可開啟或編輯各機台；管理員按「新增機台」會直接登錄至資料庫並建立草稿，並以「儲存草稿」寫回資料庫；未設定時維持離線 YAML 模式。草稿網址帶有 `#draft=<ID>`，重新整理或換電腦開啟同一網址仍會回到該草稿。開啟草稿後可「下單」凍結下單基準，以「發佈」凍結軟體部署基準給 Deploy pipeline 讀取，並在設備安裝後分批「上線」，每批建立一個不可修改的線上版本。pipeline 以管理員建立的 API 權杖唯讀存取 `/api/v1`，取得分層部署計畫與主機清單（可輸出 Ansible inventory）。尚無線上版的機台可由管理員刪除；已上線的機台須先由核准者「退回規劃」才能刪除。預設只接受本機連線；要讓其他電腦以瀏覽器連線，須以 `-tls-cert`、`-tls-key`、`-public-url` 提供 HTTPS 或放在反向代理後面，見 [docs/installation.md](docs/installation.md) 4.6。建置、啟動、API 與腳本說明見 [infra/README.md](infra/README.md)。
+多人編輯與凍版功能以 PostgreSQL 18 保存資料。設定 `DATABASE_URL`（或 `-database-url`）後，程式啟動時會連線並檢查資料表版本，使用者須以帳號密碼登入，並依客戶授權的角色（檢視者、編輯者、核准者）操作；登入後先顯示機台清單，可開啟或編輯各機台；管理員按「新增機台」會直接登錄至資料庫並建立草稿，並以「儲存草稿」寫回資料庫；未設定時維持離線 YAML 模式。草稿網址帶有 `#draft=<ID>`，重新整理或換電腦開啟同一網址仍會回到該草稿。開啟草稿後可「下單」凍結下單基準，以「發佈」凍結軟體部署基準給 Deploy pipeline 讀取，並在設備安裝後分批「上線」，每批建立一個不可修改的線上版本。pipeline 以管理員建立的 API 權杖唯讀存取 `/api/v1`，取得分層部署計畫與主機清單（可輸出 Ansible inventory）。服務啟動後可在 `/api/docs` 瀏覽 API 文件。尚無線上版的機台可由管理員刪除；已上線的機台須先由核准者「退回規劃」才能刪除。預設只接受本機連線；要讓其他電腦以瀏覽器連線，須以 `-tls-cert`、`-tls-key`、`-public-url` 提供 HTTPS 或放在反向代理後面，見 [docs/installation.md](docs/installation.md) 4.6。建置、啟動、API 與腳本說明見 [infra/README.md](infra/README.md)。
 
 ```sh
 infra/scripts/db.sh up                          # 啟動資料庫並印出 DATABASE_URL

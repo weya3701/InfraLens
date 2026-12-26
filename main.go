@@ -29,6 +29,7 @@ import (
 )
 
 //go:embed dist/app.js dist/app.css web/index.html examples/ACME-M01.yaml examples/template-full.yaml
+//go:embed dist/swagger-ui-bundle.js dist/swagger-ui.css web/apidocs.html web/apidocs.js docs/openapi.yaml
 var files embed.FS
 
 // migrations is embedded so the service can tell which schema it was built for.
@@ -56,6 +57,15 @@ func handler(s site, api *dbAPI) http.Handler {
 	}
 	apiHandler := api.handler()
 	assets := map[string]string{"/": "web/index.html", "/app.js": "dist/app.js", "/app.css": "dist/app.css", "/sample": "examples/ACME-M01.yaml", "/template": "examples/template-full.yaml"}
+	// The API documentation works in both modes and needs no sign-in; it
+	// only describes the API. Swagger UI is embedded, never loaded from a CDN.
+	docs := map[string][2]string{
+		"/api/docs":                      {"web/apidocs.html", "text/html; charset=utf-8"},
+		"/api/docs/init.js":              {"web/apidocs.js", "text/javascript; charset=utf-8"},
+		"/api/docs/swagger-ui-bundle.js": {"dist/swagger-ui-bundle.js", "text/javascript; charset=utf-8"},
+		"/api/docs/swagger-ui.css":       {"dist/swagger-ui.css", "text/css; charset=utf-8"},
+		"/api/openapi.yaml":              {"docs/openapi.yaml", "application/yaml; charset=utf-8"},
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; base-uri 'none'")
@@ -65,6 +75,12 @@ func handler(s site, api *dbAPI) http.Handler {
 		}
 		if !s.allowed(r) {
 			http.Error(w, "Forbidden", 403)
+			return
+		}
+		if f, ok := docs[r.URL.Path]; ok && r.Method == "GET" {
+			content, _ := files.ReadFile(f[0])
+			w.Header().Set("Content-Type", f[1])
+			w.Write(content)
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {

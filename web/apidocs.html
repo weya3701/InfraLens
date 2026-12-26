@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>InfraLens API 文件</title>
+    <link rel="stylesheet" href="/api/docs/swagger-ui.css" />
+    <link rel="icon" href="data:," />
+    <style>
+      body {
+        margin: 0;
+        background: #fff;
+      }
+      .api-docs-note {
+        margin: 0;
+        padding: 8px 16px;
+        font:
+          13px/1.5 system-ui,
+          sans-serif;
+        color: #3b4a5e;
+        background: #eef4fd;
+        border-bottom: 1px solid #dee6ef;
+      }
+    </style>
+  </head>
+  <body>
+    <p class="api-docs-note">
+      「Try it out」會直接呼叫這個服務：工作階段 API
+      使用目前瀏覽器的登入狀態，寫入請求會自動帶
+      <code>X-InfraLens: 1</code>；部署對接 API（/api/v1）請按「Authorize」輸入
+      API 權杖，權杖只保存在這個分頁。
+    </p>
+    <div id="swagger-ui"></div>
+    <script src="/api/docs/swagger-ui-bundle.js"></script>
+    <script src="/api/docs/init.js"></script>
+  </body>
+</html>

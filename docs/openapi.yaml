@@ -9,6 +9,7 @@ info:
     | 分組 | 路徑 | 驗證 | 用途 |
     | --- | --- | --- | --- |
     | 離線編輯器 | `/schema`、`/open`、`/analyze`、`/sample`、`/template` | 無 | 單機瀏覽器介面的驗證與轉換，離線與資料庫模式都可用 |
+    | API 文件 | `/api/docs`、`/api/openapi.yaml` | 無 | 服務內建的 Swagger UI 與本規格，離線與資料庫模式都可用 |
     | 工作階段 API | `/api/*`（`/api/v1` 除外） | 工作階段 Cookie | 瀏覽器介面的帳號、機台、草稿與凍版操作，需 `DATABASE_URL` |
     | 部署對接 API | `/api/v1/*` | `Authorization: Bearer` API 權杖 | Deploy pipeline 與外部服務唯讀讀取凍結版本 |
 
@@ -18,7 +19,7 @@ info:
     - 請求的 `Host` 須為服務監聽或設定的公開網址；帶 `Origin` 時須相符，否則回傳 403。
     - 請求主體上限 4 MiB（部署資源目錄的單筆寫入為 64 KiB）。
     - 錯誤回應為 `{"error": "<繁體中文訊息>"}`，部分狀態另附欄位（見各端點）。
-    - 離線模式（未設定資料庫）下，`/api/status` 以外的 `/api/*` 都回傳 503。
+    - 離線模式（未設定資料庫）下，`/api/status`、`/api/docs` 與 `/api/openapi.yaml` 以外的 `/api/*` 都回傳 503。
     - 所有回應帶 `Cache-Control: no-store`；`/api/v1/revisions/*` 例外，為 `private, no-cache` 並附 `ETag`。
 
     **角色**：工作階段 API 依客戶授權角色檢查權限：檢視者 < 編輯者 < 核准者，系統管理員擁有所有權限。不是成員的客戶，其機台、草稿與版本一律回傳 404。
@@ -26,6 +27,8 @@ info:
     name: 見儲存庫 LICENSE
     url: https://github.com/weya3701/InfraLens/blob/main/LICENSE
 servers:
+  - url: /
+    description: 目前的服務（服務內建的 /api/docs 使用此項，「Try it out」直接呼叫本服務）
   - url: http://127.0.0.1:8787
     description: 本機（預設只接受本機連線）
   - url: https://{host}
@@ -36,6 +39,8 @@ servers:
 tags:
   - name: 離線編輯器
     description: 文件驗證與轉換，不需登入
+  - name: API 文件
+    description: 服務內建的 API 文件，不需登入
   - name: 登入與帳號
     description: 登入、登出與自己的帳號
   - name: 系統管理
@@ -132,6 +137,31 @@ paths:
         "200":
           description: YAML 文件
           content: { text/plain: { schema: { type: string } } }
+        "403": { $ref: "#/components/responses/HostRejected" }
+
+  # ---------------------------------------------------------------- API 文件
+  /api/docs:
+    get:
+      tags: [API 文件]
+      operationId: getApiDocs
+      security: []
+      summary: Swagger UI 文件頁
+      description: Swagger UI 打包在執行檔內，不從外部網站載入，離線也可使用。
+      responses:
+        "200":
+          description: HTML 頁面
+          content: { text/html: { schema: { type: string } } }
+        "403": { $ref: "#/components/responses/HostRejected" }
+  /api/openapi.yaml:
+    get:
+      tags: [API 文件]
+      operationId: getOpenAPI
+      security: []
+      summary: 本 OpenAPI 規格
+      responses:
+        "200":
+          description: OpenAPI 3.1 YAML
+          content: { application/yaml: { schema: { type: string } } }
         "403": { $ref: "#/components/responses/HostRejected" }
 
   # ---------------------------------------------------------------- 登入與帳號
