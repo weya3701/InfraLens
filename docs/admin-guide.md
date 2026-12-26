@@ -385,7 +385,7 @@ LIMIT 50;
 
 ## 11. Deploy pipeline 對接（API 權杖）
 
-Deploy pipeline 或其他服務以 API 權杖唯讀存取 `/api/v1`，讀取凍結版本的部署計畫與主機清單。權杖不屬於任何使用者，不能寫入或修改資料。端點與回應格式見 [infra/README.md](../infra/README.md#api-v1部署對接)。
+Deploy pipeline 或其他服務以 API 權杖唯讀存取 `/api/v1`，讀取凍結版本的部署計畫與主機清單。權杖不屬於任何使用者，不能寫入或修改資料。端點與回應格式可在服務的 `/api/docs` 線上瀏覽（按「Authorize」輸入權杖後可直接試呼叫），或見 [infra/README.md](../infra/README.md#api-v1部署對接)。
 
 ### 建立權杖
 

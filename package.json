@@ -4,7 +4,8 @@
   "version": "1.4.0",
   "scripts": {
     "check": "tsc --noEmit",
-    "build": "npm run check && esbuild web/main.tsx --bundle --minify --outfile=dist/app.js --target=es2020 --legal-comments=eof --loader:.woff2=dataurl",
+    "build": "npm run check && npm run build:docs && esbuild web/main.tsx --bundle --minify --outfile=dist/app.js --target=es2020 --legal-comments=eof --loader:.woff2=dataurl",
+    "build:docs": "node -e \"const fs=require('fs');fs.mkdirSync('dist',{recursive:true});for(const f of ['swagger-ui-bundle.js','swagger-ui.css'])fs.copyFileSync('node_modules/swagger-ui-dist/'+f,'dist/'+f)\"",
     "test:e2e": "playwright test"
   },
   "dependencies": {
@@ -12,7 +13,8 @@
     "fflate": "0.8.2",
     "lucide-react": "0.468.0",
     "react": "19.2.4",
-    "react-dom": "19.2.4"
+    "react-dom": "19.2.4",
+    "swagger-ui-dist": "5.36.0"
   },
   "devDependencies": {
     "@playwright/test": "1.56.1",
