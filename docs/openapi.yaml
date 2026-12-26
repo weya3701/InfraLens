@@ -1,0 +1,1552 @@
+openapi: 3.1.0
+info:
+  title: InfraLens API
+  version: 1.4.0
+  summary: 離線機台架構與部署規劃工具的 HTTP API
+  description: |
+    InfraLens 有三組端點：
+
+    | 分組 | 路徑 | 驗證 | 用途 |
+    | --- | --- | --- | --- |
+    | 離線編輯器 | `/schema`、`/open`、`/analyze`、`/sample`、`/template` | 無 | 單機瀏覽器介面的驗證與轉換，離線與資料庫模式都可用 |
+    | 工作階段 API | `/api/*`（`/api/v1` 除外） | 工作階段 Cookie | 瀏覽器介面的帳號、機台、草稿與凍版操作，需 `DATABASE_URL` |
+    | 部署對接 API | `/api/v1/*` | `Authorization: Bearer` API 權杖 | Deploy pipeline 與外部服務唯讀讀取凍結版本 |
+
+    **共同規則**
+
+    - 寫入請求（`/api/*` 的非 GET 請求，以及 `POST /open`、`POST /analyze`）必須帶 `X-InfraLens: 1`，否則回傳 403。這是防 CSRF 的標頭；`/api/v1` 全部是 GET，不需要。
+    - 請求的 `Host` 須為服務監聽或設定的公開網址；帶 `Origin` 時須相符，否則回傳 403。
+    - 請求主體上限 4 MiB（部署資源目錄的單筆寫入為 64 KiB）。
+    - 錯誤回應為 `{"error": "<繁體中文訊息>"}`，部分狀態另附欄位（見各端點）。
+    - 離線模式（未設定資料庫）下，`/api/status` 以外的 `/api/*` 都回傳 503。
+    - 所有回應帶 `Cache-Control: no-store`；`/api/v1/revisions/*` 例外，為 `private, no-cache` 並附 `ETag`。
+
+    **角色**：工作階段 API 依客戶授權角色檢查權限：檢視者 < 編輯者 < 核准者，系統管理員擁有所有權限。不是成員的客戶，其機台、草稿與版本一律回傳 404。
+  license:
+    name: 見儲存庫 LICENSE
+    url: https://github.com/weya3701/InfraLens/blob/main/LICENSE
+servers:
+  - url: http://127.0.0.1:8787
+    description: 本機（預設只接受本機連線）
+  - url: https://{host}
+    description: 以 -tls-cert、-tls-key、-public-url 或反向代理開放的 HTTPS 公開網址
+    variables:
+      host:
+        default: infralens.example.com
+tags:
+  - name: 離線編輯器
+    description: 文件驗證與轉換，不需登入
+  - name: 登入與帳號
+    description: 登入、登出與自己的帳號
+  - name: 系統管理
+    description: 僅系統管理員
+  - name: 機台、草稿與版本
+    description: 機台登錄、草稿編輯與版本讀取
+  - name: 凍版與上線
+    description: 下單、發佈與上線，需要核准者以上
+  - name: 部署資源目錄
+    description: 所有客戶共用的儲存庫與部署資源，寫入僅限管理員
+  - name: 設備類別
+    description: 自訂設備類別，寫入僅限管理員
+  - name: API 權杖
+    description: 僅系統管理員；建立給 /api/v1 使用的 Bearer 權杖
+  - name: 部署對接 v1
+    description: 給 Deploy pipeline 與外部服務，全部唯讀，以 API 權杖驗證
+
+paths:
+  # ---------------------------------------------------------------- 離線編輯器
+  /schema:
+    get:
+      tags: [離線編輯器]
+      operationId: getSchema
+      security: []
+      summary: 文件欄位定義
+      description: 編輯器使用的集合、欄位定義與版本。欄位語法：`?` 選填、`@` 引用、`*` 集合、`|` 列舉。
+      responses:
+        "200":
+          description: 欄位定義
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [groups, fields, version, format]
+                properties:
+                  groups: { type: array, items: { type: string } }
+                  fields: { type: object, additionalProperties: { type: string } }
+                  version: { type: string, examples: ["1.4.0"] }
+                  format: { type: string, description: 文件格式代號, examples: ["4.5"] }
+        "403": { $ref: "#/components/responses/HostRejected" }
+  /open:
+    post:
+      tags: [離線編輯器]
+      operationId: openYaml
+      security: []
+      summary: 開啟並驗證 YAML
+      description: 解析單份 YAML、自動升級舊格式並驗證。不支援錨點、別名、標記與合併鍵。
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema: { type: string, description: YAML 文件 }
+      responses:
+        "200": { $ref: "#/components/responses/Analysis" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/MissingHeader" }
+  /analyze:
+    post:
+      tags: [離線編輯器]
+      operationId: analyzeDocument
+      security: []
+      summary: 驗證 JSON 文件
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Document" }
+      responses:
+        "200": { $ref: "#/components/responses/Analysis" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/MissingHeader" }
+  /sample:
+    get:
+      tags: [離線編輯器]
+      operationId: getSample
+      security: []
+      summary: ACME / M01 範例 YAML
+      responses:
+        "200":
+          description: YAML 文件
+          content: { text/plain: { schema: { type: string } } }
+        "403": { $ref: "#/components/responses/HostRejected" }
+  /template:
+    get:
+      tags: [離線編輯器]
+      operationId: getTemplate
+      security: []
+      summary: 完整架構樣版 YAML
+      responses:
+        "200":
+          description: YAML 文件
+          content: { text/plain: { schema: { type: string } } }
+        "403": { $ref: "#/components/responses/HostRejected" }
+
+  # ---------------------------------------------------------------- 登入與帳號
+  /api/status:
+    get:
+      tags: [登入與帳號]
+      operationId: getStatus
+      security: []
+      summary: 是否為資料庫模式
+      description: 不需登入，離線模式也可呼叫。
+      responses:
+        "200":
+          description: 狀態
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [database]
+                properties:
+                  database: { type: boolean }
+        "403": { $ref: "#/components/responses/HostRejected" }
+  /api/login:
+    post:
+      tags: [登入與帳號]
+      operationId: login
+      security: []
+      summary: 帳號密碼登入
+      description: 成功時設定 `infralens_session` Cookie（HttpOnly、SameSite=Strict，HTTPS 時加 Secure）。同一帳號連續失敗 5 次鎖定 1 分鐘。
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string }
+                password: { type: string, format: password }
+      responses:
+        "200":
+          description: 已登入
+          headers:
+            Set-Cookie:
+              schema: { type: string }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "429":
+          description: 嘗試次數過多
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /api/logout:
+    post:
+      tags: [登入與帳號]
+      operationId: logout
+      summary: 登出
+      security: [{ sessionCookie: [] }, {}]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "403": { $ref: "#/components/responses/MissingHeader" }
+  /api/me:
+    get:
+      tags: [登入與帳號]
+      operationId: getMe
+      summary: 目前登入的使用者
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 使用者
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/me/password:
+    post:
+      tags: [登入與帳號]
+      operationId: changePassword
+      summary: 變更自己的密碼
+      description: 其他工作階段會被登出，目前的工作階段保留。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current, next]
+              properties:
+                current: { type: string, format: password }
+                next: { type: string, format: password, minLength: 10, maxLength: 256 }
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # ---------------------------------------------------------------- 系統管理
+  /api/users:
+    get:
+      tags: [系統管理]
+      operationId: listUsers
+      summary: 帳號清單
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 帳號
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  users: { type: array, items: { $ref: "#/components/schemas/Account" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [系統管理]
+      operationId: createUser
+      summary: 建立帳號
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, displayName, password]
+              properties:
+                username: { type: string, pattern: "^[a-z0-9][a-z0-9._-]{2,63}$" }
+                displayName: { type: string, maxLength: 200 }
+                password: { type: string, format: password, minLength: 10, maxLength: 256 }
+                admin: { type: boolean, default: false }
+      responses:
+        "201":
+          description: 已建立
+          content: { application/json: { schema: { $ref: "#/components/schemas/Account" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/users/{id}:
+    patch:
+      tags: [系統管理]
+      operationId: updateUser
+      summary: 修改帳號
+      description: 只修改有提供的欄位。停用或重設密碼會登出該帳號的所有工作階段；不能取消自己的管理員權限或停用自己。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                displayName: { type: string }
+                admin: { type: boolean }
+                disabled: { type: boolean }
+                password: { type: string, format: password }
+      responses:
+        "200":
+          description: 已更新
+          content: { application/json: { schema: { $ref: "#/components/schemas/Account" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/customers:
+    get:
+      tags: [系統管理]
+      operationId: listCustomers
+      summary: 客戶清單
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 客戶
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  customers: { type: array, items: { $ref: "#/components/schemas/Customer" } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/customers/{id}/members:
+    get:
+      tags: [系統管理]
+      operationId: listMembers
+      summary: 客戶成員
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: 成員
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  members: { type: array, items: { $ref: "#/components/schemas/Member" } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/customers/{id}/members/{user}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - name: user
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [系統管理]
+      operationId: setMember
+      summary: 指派成員角色
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [viewer, editor, approver] }
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [系統管理]
+      operationId: removeMember
+      summary: 移除成員
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- 機台、草稿與版本
+  /api/machines:
+    get:
+      tags: [機台、草稿與版本]
+      operationId: listMachines
+      summary: 機台清單
+      description: 一般使用者只看到所屬客戶的機台，管理員看到全部。
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 機台
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  machines: { type: array, items: { $ref: "#/components/schemas/Machine" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [機台、草稿與版本]
+      operationId: registerMachine
+      summary: 登錄機台（管理員）
+      description: 客戶不存在時一併建立。附 `doc` 時在同一筆交易建立第一份草稿，於回應的 `draft` 傳回。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customer, code]
+              properties:
+                customer: { type: string, maxLength: 200 }
+                code: { $ref: "#/components/schemas/Code" }
+                title: { type: string, maxLength: 200, description: 第一份草稿名稱，預設「首次建置」 }
+                doc: { $ref: "#/components/schemas/Document" }
+      responses:
+        "201":
+          description: 已登錄
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Machine"
+                  - type: object
+                    properties:
+                      draft: { $ref: "#/components/schemas/Draft" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+  /api/machines/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [機台、草稿與版本]
+      operationId: getMachine
+      summary: 機台、開啟中的草稿與版本紀錄
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 機台明細
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  machine: { $ref: "#/components/schemas/Machine" }
+                  drafts: { type: array, items: { $ref: "#/components/schemas/DraftInfo" } }
+                  revisions: { type: array, items: { $ref: "#/components/schemas/Revision" } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [機台、草稿與版本]
+      operationId: deleteMachine
+      summary: 刪除機台（管理員）
+      description: 只能刪除尚無線上版本的機台；實際為封存，開啟中的草稿一併關閉。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/machines/{id}/unpublish:
+    post:
+      tags: [凍版與上線]
+      operationId: unpublishMachine
+      summary: 退回規劃（核准者）
+      description: 清除線上版本，版本紀錄保留。未上線回傳 409。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: 已退回
+          content: { application/json: { schema: { $ref: "#/components/schemas/Machine" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/machines/{id}/drafts:
+    post:
+      tags: [機台、草稿與版本]
+      operationId: createDraft
+      summary: 建立草稿（編輯者）
+      description: 未給 `doc` 時從線上版本複製；沒有線上版本則回傳 400。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              properties:
+                title: { type: string, maxLength: 200 }
+                doc: { $ref: "#/components/schemas/Document" }
+      responses:
+        "201":
+          description: 已建立
+          content: { application/json: { schema: { $ref: "#/components/schemas/Draft" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/Invalid" }
+  /api/drafts/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [機台、草稿與版本]
+      operationId: getDraft
+      summary: 草稿最新一次儲存
+      description: 文件中的部署資源快照會依中央目錄重新帶入。
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 草稿
+          content: { application/json: { schema: { $ref: "#/components/schemas/Draft" } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      tags: [機台、草稿與版本]
+      operationId: saveDraft
+      summary: 儲存草稿（編輯者）
+      description: |
+        `saveNo` 須為目前最新的儲存序號。序號過期回傳 409 與 `current`（他人最新內容）；驗證失敗回傳 422 與 `report`。兩者都不寫入。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [saveNo, doc]
+              properties:
+                saveNo: { type: integer, minimum: 1 }
+                doc: { $ref: "#/components/schemas/Document" }
+      responses:
+        "200":
+          description: 已儲存（`saveNo` 加一）
+          content: { application/json: { schema: { $ref: "#/components/schemas/Draft" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/SaveConflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+  /api/revisions/{id}:
+    get:
+      tags: [機台、草稿與版本]
+      operationId: getRevision
+      summary: 讀取凍結版本
+      description: 讀取時重新計算校驗碼，不符回傳 500。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: 版本（含 `doc`）
+          content: { application/json: { schema: { $ref: "#/components/schemas/Revision" } } }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- 凍版與上線
+  /api/drafts/{id}/order:
+    post:
+      tags: [凍版與上線]
+      operationId: orderFreeze
+      summary: 下單凍版
+      description: 選取的規劃中機櫃與設備改為「已下單」，寫入不可修改的下單基準，草稿新增一次儲存。`dryRun` 只回傳檢查結果。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [saveNo, orderRef, items]
+              properties:
+                saveNo: { type: integer, minimum: 1 }
+                orderRef: { type: string, maxLength: 200, description: 訂單編號 }
+                items: { type: array, maxItems: 1000, items: { type: string }, description: 機櫃或設備 ID }
+                dryRun: { type: boolean, default: false }
+      responses:
+        "200": { $ref: "#/components/responses/FreezeDryRun" }
+        "201": { $ref: "#/components/responses/Freeze" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/SaveConflict" }
+        "422": { $ref: "#/components/responses/LifecycleRejected" }
+  /api/drafts/{id}/release:
+    post:
+      tags: [凍版與上線]
+      operationId: releaseFreeze
+      summary: 發佈凍版
+      description: |
+        把草稿凍結為發佈版本（軟體部署基準），給 Deploy pipeline 經 `/api/v1` 讀取。不改變狀態、不切換線上版本、草稿保持開啟並新增一次儲存。
+
+        有部署循環或沒有軟體安裝時阻擋；未鎖定 digest 等提醒會列在 `issues` 但不阻擋。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [saveNo, releaseRef]
+              properties:
+                saveNo: { type: integer, minimum: 1 }
+                releaseRef: { type: string, maxLength: 200, description: 發佈單號，保存於版本的 orderRef }
+                dryRun: { type: boolean, default: false }
+      responses:
+        "200": { $ref: "#/components/responses/FreezeDryRun" }
+        "201": { $ref: "#/components/responses/Freeze" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/SaveConflict" }
+        "422": { $ref: "#/components/responses/LifecycleRejected" }
+  /api/drafts/{id}/activate:
+    post:
+      tags: [凍版與上線]
+      operationId: activate
+      summary: 上線
+      description: |
+        將本批已安裝的項目上線：在同一筆交易內寫入線上版本與核對紀錄、切換線上版本並關閉草稿。可不選任何項目（只更新軟體或網路）。
+
+        草稿來源已不是目前線上版時回傳 409。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [saveNo, items, verifiedBy, verifiedAt, evidence]
+              properties:
+                saveNo: { type: integer, minimum: 1 }
+                items: { type: array, maxItems: 1000, items: { type: string } }
+                verifiedBy: { type: string, description: 核對人 }
+                verifiedAt: { type: string, format: date-time, description: 含時區的 RFC 3339 時間 }
+                evidence: { type: string, description: 核對依據（工單、照片或驗收紀錄編號） }
+                dryRun: { type: boolean, default: false }
+      responses:
+        "200":
+          description: dryRun 檢查結果
+          content: { application/json: { schema: { $ref: "#/components/schemas/ActivationResult" } } }
+        "201":
+          description: 已上線
+          content: { application/json: { schema: { $ref: "#/components/schemas/ActivationResult" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/SaveConflict" }
+        "422": { $ref: "#/components/responses/LifecycleRejected" }
+
+  # ---------------------------------------------------------------- 部署資源目錄
+  /api/catalog:
+    get:
+      tags: [部署資源目錄]
+      operationId: getCatalog
+      summary: 中央部署資源目錄
+      description: 登入即可讀取。
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 目錄
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  repositories: { type: array, items: { $ref: "#/components/schemas/Row" } }
+                  artifacts: { type: array, items: { $ref: "#/components/schemas/Row" } }
+                  sources:
+                    type: object
+                    description: 部署資源 ID → 顯示用的完整來源
+                    additionalProperties: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/catalog/{kind}/{id}:
+    parameters:
+      - name: kind
+        in: path
+        required: true
+        schema: { type: string, enum: [repositories, artifacts] }
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/Code" }
+    put:
+      tags: [部署資源目錄]
+      operationId: putCatalogItem
+      summary: 建立或取代目錄項目（管理員）
+      description: 主體為該項欄位（見 `/schema` 的 `repositories`、`artifacts`），上限 64 KiB；`id` 以路徑為準。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Row" }
+      responses:
+        "200":
+          description: 已儲存
+          content: { application/json: { schema: { $ref: "#/components/schemas/Row" } } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Invalid" }
+    delete:
+      tags: [部署資源目錄]
+      operationId: deleteCatalogItem
+      summary: 刪除目錄項目（管理員）
+      description: 仍有部署資源使用的儲存庫回傳 409。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  # ---------------------------------------------------------------- 設備類別
+  /api/device-kinds:
+    get:
+      tags: [設備類別]
+      operationId: listDeviceKinds
+      summary: 自訂設備類別（不含內建）
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 類別
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  kinds: { type: array, items: { $ref: "#/components/schemas/DeviceKind" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/device-kinds/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { $ref: "#/components/schemas/Code" }
+    put:
+      tags: [設備類別]
+      operationId: putDeviceKind
+      summary: 建立或修改自訂類別（管理員）
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, base]
+              properties:
+                name: { type: string, maxLength: 100 }
+                base: { type: string, enum: [server, switch, firewall] }
+      responses:
+        "200":
+          description: 已儲存
+          content: { application/json: { schema: { $ref: "#/components/schemas/DeviceKind" } } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    delete:
+      tags: [設備類別]
+      operationId: deleteDeviceKind
+      summary: 刪除自訂類別（管理員）
+      description: 已使用的文件保留快照中的定義。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- API 權杖
+  /api/tokens:
+    get:
+      tags: [API 權杖]
+      operationId: listTokens
+      summary: API 權杖清單
+      description: 新到舊，不含權杖本身。
+      security: [{ sessionCookie: [] }]
+      responses:
+        "200":
+          description: 權杖
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tokens: { type: array, items: { $ref: "#/components/schemas/ApiToken" } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [API 權杖]
+      operationId: createToken
+      summary: 建立 API 權杖
+      description: 回應的 `secret` 只出現這一次；資料庫只保存其 SHA-256。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 100 }
+                customerId: { type: string, format: uuid, description: 省略時可讀取所有客戶 }
+                expiresAt: { type: string, format: date-time, description: 含時區的 RFC 3339，省略為不過期 }
+      responses:
+        "201":
+          description: 已建立
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, secret]
+                properties:
+                  token: { $ref: "#/components/schemas/ApiToken" }
+                  secret: { type: string, pattern: "^ilk_", examples: ["ilk_3q2+7w…"] }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/tokens/{id}:
+    delete:
+      tags: [API 權杖]
+      operationId: revokeToken
+      summary: 撤銷 API 權杖
+      description: 立即失效；重複撤銷無害。
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - $ref: "#/components/parameters/XInfraLens"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { $ref: "#/components/responses/Empty" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  # ---------------------------------------------------------------- 部署對接 v1
+  /api/v1/machines:
+    get:
+      tags: [部署對接 v1]
+      operationId: v1ListMachines
+      summary: 權杖可讀的機台
+      security: [{ bearerToken: [] }]
+      parameters:
+        - name: customer
+          in: query
+          description: 只列此客戶名稱的機台
+          schema: { type: string }
+      responses:
+        "200":
+          description: 機台
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  machines: { type: array, items: { $ref: "#/components/schemas/V1Machine" } }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+  /api/v1/machines/by-code/{customer}/{code}:
+    get:
+      tags: [部署對接 v1]
+      operationId: v1GetMachineByCode
+      summary: 以客戶名稱與機台代號查詢
+      security: [{ bearerToken: [] }]
+      parameters:
+        - name: customer
+          in: path
+          required: true
+          description: 客戶名稱（須 URL 編碼）
+          schema: { type: string }
+        - name: code
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/Code" }
+      responses:
+        "200":
+          description: 機台
+          content: { application/json: { schema: { $ref: "#/components/schemas/V1Machine" } } }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/machines/{id}:
+    get:
+      tags: [部署對接 v1]
+      operationId: v1GetMachine
+      summary: 單一機台
+      security: [{ bearerToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: 機台
+          content: { application/json: { schema: { $ref: "#/components/schemas/V1Machine" } } }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/machines/{id}/revisions:
+    get:
+      tags: [部署對接 v1]
+      operationId: v1ListRevisions
+      summary: 版本清單（新到舊）
+      description: 取最新發佈版本：`?kind=release` 的第一筆。清單不含 `sha256`。
+      security: [{ bearerToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: kind
+          in: query
+          schema: { type: string, enum: [order, release, live] }
+      responses:
+        "200":
+          description: 版本
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revisions: { type: array, items: { $ref: "#/components/schemas/V1Revision" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/revisions/{id}:
+    get:
+      tags: [部署對接 v1]
+      operationId: v1GetRevision
+      summary: 版本中繼資料與文件
+      security: [{ bearerToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IfNoneMatch"
+        - name: format
+          in: query
+          description: "`yaml` 時只回傳 YAML 文件"
+          schema: { type: string, enum: [yaml] }
+      responses:
+        "200":
+          description: 版本
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revision: { $ref: "#/components/schemas/V1Revision" }
+                  machine: { $ref: "#/components/schemas/V1Machine" }
+                  doc: { $ref: "#/components/schemas/Document" }
+            application/yaml:
+              schema: { type: string }
+        "304": { $ref: "#/components/responses/NotModified" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/revisions/{id}/plan:
+    get:
+      tags: [部署對接 v1]
+      operationId: v1GetPlan
+      summary: 分層部署計畫
+      description: |
+        依 `stages` 逐層部署：同一層的軟體只等待前面的層，可平行部署。部署順序只取自軟體安裝的前置（`deployAfter`），不由服務呼叫推測。
+
+        `?device=` 只列該設備的軟體並略去空層，此時 `deployAfter` 可能指向其他設備的軟體。
+      security: [{ bearerToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IfNoneMatch"
+        - name: device
+          in: query
+          description: 設備 ID；不存在時回傳 404
+          schema: { type: string }
+        - name: strict
+          in: query
+          description: "`true` 時，有部署循環或部署資源未鎖定 digest 就回傳 422 與 `issues`（代碼 S01、S02）"
+          schema: { type: string, enum: ["true"] }
+      responses:
+        "200":
+          description: 部署計畫
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - type: object
+                    required: [revision, machine]
+                    properties:
+                      revision: { $ref: "#/components/schemas/V1Revision" }
+                      machine: { $ref: "#/components/schemas/V1Machine" }
+                  - $ref: "#/components/schemas/DeployPlan"
+        "304": { $ref: "#/components/responses/NotModified" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422":
+          description: 未通過嚴格檢查，或版本文件無效
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string }
+                  issues: { type: array, items: { $ref: "#/components/schemas/PlanIssue" } }
+  /api/v1/revisions/{id}/hosts:
+    get:
+      tags: [部署對接 v1]
+      operationId: v1GetHosts
+      summary: 主機清單
+      description: |
+        所有設備的規格、狀態、位址與其上的軟體。`?format=ansible` 輸出 Ansible YAML inventory：群組 `kind_<類別>`、`software_<軟體>`（非英數字元換成 `_`）；文件沒有標記管理用 IP，`ansible_host` 取設備的第一個位址，所有位址列在 `infralens_addresses`。
+      security: [{ bearerToken: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/IfNoneMatch"
+        - name: format
+          in: query
+          schema: { type: string, enum: [ansible] }
+      responses:
+        "200":
+          description: 主機
+          headers:
+            ETag: { $ref: "#/components/headers/ETag" }
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revision: { $ref: "#/components/schemas/V1Revision" }
+                  machine: { $ref: "#/components/schemas/V1Machine" }
+                  hosts: { type: array, items: { $ref: "#/components/schemas/PlanHost" } }
+            application/yaml:
+              schema: { type: string, description: Ansible inventory }
+        "304": { $ref: "#/components/responses/NotModified" }
+        "401": { $ref: "#/components/responses/BearerUnauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/BadRequest" }
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: infralens_session
+      description: 由 `POST /api/login` 設定。閒置 12 小時或登入滿 7 天失效。
+    bearerToken:
+      type: http
+      scheme: bearer
+      description: 管理員於「系統管理 → API 權杖」建立，以 `ilk_` 開頭。只能存取 `/api/v1`，可限定一位客戶。
+
+  parameters:
+    XInfraLens:
+      name: X-InfraLens
+      in: header
+      required: true
+      description: 寫入請求的防 CSRF 標頭，值固定為 `1`
+      schema: { type: string, const: "1" }
+    Id:
+      name: id
+      in: path
+      required: true
+      description: UUID；格式不符時回傳 404
+      schema: { type: string, format: uuid }
+    IfNoneMatch:
+      name: If-None-Match
+      in: header
+      description: 先前回應的 `ETag`；版本與請求相同時回傳 304
+      schema: { type: string }
+
+  headers:
+    ETag:
+      description: 由版本校驗碼、請求 URI 與程式版本組成
+      schema: { type: string }
+
+  responses:
+    Empty:
+      description: 完成
+      content:
+        application/json:
+          schema: { type: object, maxProperties: 0 }
+    Analysis:
+      description: 驗證結果；文件有效時另附升級後的 `doc` 與 `yaml`
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [report, legacy]
+            properties:
+              report: { $ref: "#/components/schemas/Report" }
+              legacy: { type: boolean, description: 是否由 3.0 轉換，需逐筆核對前置 }
+              doc: { $ref: "#/components/schemas/Document" }
+              yaml: { type: string }
+    BadRequest:
+      description: 請求格式錯誤或輸入不合規則
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    MissingHeader:
+      description: 缺少 `X-InfraLens` 標頭，或 Host／Origin 不符（純文字回應）
+      content: { text/plain: { schema: { type: string } } }
+    HostRejected:
+      description: Host 不是服務的網址，或 Origin 不符（純文字回應）
+      content: { text/plain: { schema: { type: string } } }
+    Unauthorized:
+      description: 未登入或工作階段已失效
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    BearerUnauthorized:
+      description: 缺少、無效、過期或已撤銷的 API 權杖
+      headers:
+        WWW-Authenticate:
+          schema: { type: string, examples: ['Bearer realm="infralens", error="invalid_token"'] }
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Forbidden:
+      description: 角色權限不足
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    NotFound:
+      description: 找不到，或不在可存取的範圍內
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    Conflict:
+      description: 資料已存在、仍被使用，或狀態不允許此操作
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+    SaveConflict:
+      description: 儲存序號不是最新（附 `current`），或草稿已關閉、來源過期
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error: { type: string }
+              current: { $ref: "#/components/schemas/Draft" }
+    Invalid:
+      description: 文件驗證失敗，未寫入
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, report]
+            properties:
+              error: { type: string }
+              report: { $ref: "#/components/schemas/Report" }
+    LifecycleRejected:
+      description: 未通過凍版或上線檢查，未寫入
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error, report]
+            properties:
+              error: { type: string }
+              report: { $ref: "#/components/schemas/Report" }
+              changes: { type: array, items: { $ref: "#/components/schemas/Change" } }
+    FreezeDryRun:
+      description: dryRun 檢查結果
+      content: { application/json: { schema: { $ref: "#/components/schemas/FreezeResult" } } }
+    Freeze:
+      description: 已凍結；回傳新的草稿儲存與版本
+      content: { application/json: { schema: { $ref: "#/components/schemas/FreezeResult" } } }
+    NotModified:
+      description: 內容與 `If-None-Match` 相同
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    Code:
+      type: string
+      pattern: "^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}$"
+    Row:
+      type: object
+      description: 文件中的一筆資料；欄位依集合而定，見 `GET /schema`
+      additionalProperties: true
+    Document:
+      type: object
+      description: 機台文件（格式 4.5）。欄位與型別由 `internal/model/doc.go` 定義，範例見 `examples/ACME-M01.yaml`。
+      required: [schemaVersion, machine]
+      properties:
+        schemaVersion: { type: string, const: "4.5" }
+        machine: { $ref: "#/components/schemas/Row" }
+        deviceKinds: { type: array, items: { $ref: "#/components/schemas/Row" } }
+      additionalProperties:
+        type: array
+        items: { $ref: "#/components/schemas/Row" }
+    Issue:
+      type: object
+      description: 驗證問題。欄位名稱為大寫開頭（沿用既有格式）。
+      required: [Code, ID, Path, Message, Warning]
+      properties:
+        Code: { type: string, examples: [V11, L30] }
+        ID: { type: string, description: 相關物件 ID，可為空字串 }
+        Path: { type: string }
+        Message: { type: string }
+        Warning: { type: boolean, description: true 為提醒，false 為阻擋 }
+    Report:
+      type: object
+      description: 驗證報告。欄位名稱為大寫開頭（沿用既有格式）。
+      properties:
+        Issues: { type: array, items: { $ref: "#/components/schemas/Issue" } }
+        Stages: { type: array, items: { type: array, items: { type: string } }, description: 部署分層 }
+        Cycles: { type: array, items: { type: array, items: { type: string } } }
+        Blocked: { type: array, items: { type: string } }
+        Required: { type: object, additionalProperties: { type: array, items: { type: string } }, description: 軟體 ID → 需要的部署資源 ID }
+        Sources: { type: object, additionalProperties: { type: string }, description: 部署資源 ID → 顯示用來源 }
+    User:
+      type: object
+      required: [id, username, displayName, admin]
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        displayName: { type: string }
+        admin: { type: boolean }
+    Account:
+      allOf:
+        - $ref: "#/components/schemas/User"
+        - type: object
+          required: [disabled, createdAt]
+          properties:
+            disabled: { type: boolean }
+            createdAt: { type: string, format: date-time }
+    Role:
+      type: string
+      enum: [viewer, editor, approver, admin]
+    Customer:
+      type: object
+      required: [id, name, machines, members]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        machines: { type: integer }
+        members: { type: integer }
+    Member:
+      type: object
+      required: [userId, username, displayName, role, disabled]
+      properties:
+        userId: { type: string, format: uuid }
+        username: { type: string }
+        displayName: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        disabled: { type: boolean }
+    Machine:
+      type: object
+      required: [id, customer, code, liveRevisionId, liveRevisionNo, openDrafts, role]
+      properties:
+        id: { type: string, format: uuid }
+        customer: { type: string }
+        code: { $ref: "#/components/schemas/Code" }
+        liveRevisionId: { type: [string, "null"], format: uuid }
+        liveRevisionNo: { type: [integer, "null"] }
+        openDrafts: { type: integer }
+        archivedAt: { type: string, format: date-time }
+        role: { $ref: "#/components/schemas/Role" }
+    DraftInfo:
+      type: object
+      required: [id, machineId, title, baseRevisionId, saveNo, createdBy, createdAt, savedBy, savedAt]
+      properties:
+        id: { type: string, format: uuid }
+        machineId: { type: string, format: uuid }
+        title: { type: string }
+        baseRevisionId: { type: [string, "null"], format: uuid }
+        saveNo: { type: integer }
+        createdBy: { type: string, description: 顯示名稱 }
+        createdAt: { type: string, format: date-time }
+        savedBy: { type: string }
+        savedAt: { type: string, format: date-time }
+    Draft:
+      allOf:
+        - $ref: "#/components/schemas/DraftInfo"
+        - type: object
+          required: [customer, code, schemaVersion, doc, role]
+          properties:
+            customer: { type: string }
+            code: { type: string }
+            schemaVersion: { type: string }
+            doc: { $ref: "#/components/schemas/Document" }
+            role: { $ref: "#/components/schemas/Role" }
+    Activation:
+      type: object
+      required: [previousRevisionId, verifiedBy, verifiedAt, evidence]
+      properties:
+        previousRevisionId: { type: [string, "null"], format: uuid }
+        verifiedBy: { type: string }
+        verifiedAt: { type: string, format: date-time }
+        evidence: { type: string }
+    RevisionKind:
+      type: string
+      enum: [order, release, live]
+      description: order 下單基準、release 發佈版本、live 線上版本
+    Revision:
+      type: object
+      required: [id, machineId, no, kind, baseRevisionId, orderRef, schemaVersion, createdBy, createdAt, items]
+      properties:
+        id: { type: string, format: uuid }
+        machineId: { type: string, format: uuid }
+        no: { type: integer }
+        kind: { $ref: "#/components/schemas/RevisionKind" }
+        baseRevisionId: { type: [string, "null"], format: uuid }
+        orderRef: { type: [string, "null"], description: 訂單編號（order）或發佈單號（release） }
+        schemaVersion: { type: string }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        items: { type: array, items: { type: string }, description: 本次下單或上線的機櫃與設備 }
+        activation: { $ref: "#/components/schemas/Activation" }
+        doc: { $ref: "#/components/schemas/Document" }
+    Change:
+      type: object
+      description: 上線項目與下單基準的差異
+      required: [id, field, ordered, actual]
+      properties:
+        id: { type: string }
+        field: { type: string }
+        ordered: {}
+        actual: {}
+    FreezeResult:
+      type: object
+      required: [issues]
+      properties:
+        issues: { type: array, items: { $ref: "#/components/schemas/Issue" } }
+        draft: { $ref: "#/components/schemas/Draft" }
+        revision: { $ref: "#/components/schemas/Revision" }
+    ActivationResult:
+      type: object
+      required: [issues, changes]
+      properties:
+        issues: { type: array, items: { $ref: "#/components/schemas/Issue" } }
+        changes: { type: array, items: { $ref: "#/components/schemas/Change" } }
+        revision: { $ref: "#/components/schemas/Revision" }
+        machine: { $ref: "#/components/schemas/Machine" }
+    DeviceKind:
+      type: object
+      required: [id, name, base]
+      properties:
+        id: { $ref: "#/components/schemas/Code" }
+        name: { type: string }
+        base: { type: string, enum: [server, switch, firewall] }
+    ApiToken:
+      type: object
+      required: [id, name, customerId, customer, createdBy, createdAt, expiresAt, lastUsedAt, revokedAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        customerId: { type: [string, "null"], format: uuid, description: null 表示所有客戶 }
+        customer: { type: [string, "null"] }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: [string, "null"], format: date-time }
+        lastUsedAt: { type: [string, "null"], format: date-time, description: 約每 5 分鐘更新一次 }
+        revokedAt: { type: [string, "null"], format: date-time }
+
+    # ---- /api/v1
+    V1Machine:
+      type: object
+      required: [id, customer, code, liveRevisionId, liveRevisionNo]
+      properties:
+        id: { type: string, format: uuid }
+        customer: { type: string }
+        code: { type: string }
+        liveRevisionId: { type: [string, "null"], format: uuid }
+        liveRevisionNo: { type: [integer, "null"] }
+    V1Revision:
+      type: object
+      required: [id, machineId, no, kind, ref, baseRevisionId, schemaVersion, createdBy, createdAt, items]
+      properties:
+        id: { type: string, format: uuid }
+        machineId: { type: string, format: uuid }
+        no: { type: integer }
+        kind: { $ref: "#/components/schemas/RevisionKind" }
+        ref: { type: [string, "null"], description: 訂單編號（order）或發佈單號（release） }
+        baseRevisionId: { type: [string, "null"], format: uuid }
+        schemaVersion: { type: string }
+        createdBy: { type: string }
+        createdAt: { type: string, format: date-time }
+        items: { type: array, items: { type: string } }
+        activation: { $ref: "#/components/schemas/Activation" }
+        sha256: { type: string, pattern: "^[0-9a-f]{64}$", description: 文件校驗碼；只在讀取單一版本時提供 }
+    PlanIssue:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string, description: "V…/L… 驗證提醒；S01 部署循環、S02 未鎖定 digest（嚴格模式）" }
+        id: { type: string }
+        path: { type: string }
+        message: { type: string }
+    PlanRepository:
+      type: object
+      required: [id, type, base]
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [oci, http, git] }
+        base: { type: string }
+    PlanArtifact:
+      type: object
+      required: [id, type, version, repository, path, ref]
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [image, model, binary, config] }
+        version: { type: string }
+        repository: { $ref: "#/components/schemas/PlanRepository" }
+        path: { type: string }
+        tag: { type: string }
+        digest: { type: string }
+        revision: { type: string, description: Git revision }
+        target: { type: string, description: 部署到主機上的目的路徑 }
+        ref:
+          type: string
+          description: |
+            拉取參照：OCI 為 `<base>/<path>@<digest>`（無 digest 時 `:<tag>`）；HTTP 為完整網址；Git 為儲存庫網址（搭配 `revision` 與 `path`）。
+          examples: ["registry.example.com/ai/infer:2.3.1"]
+    PlanEndpoint:
+      type: object
+      required: [serviceId, softwareId, protocol, ip, port]
+      properties:
+        serviceId: { type: string }
+        softwareId: { type: string }
+        protocol: { type: string, enum: [tcp, udp] }
+        ip: { type: string }
+        port: { type: integer }
+    PlanService:
+      type: object
+      required: [id, name, protocol, port, ip, dependsOn]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        protocol: { type: string, enum: [tcp, udp] }
+        port: { type: integer }
+        ip: { type: string }
+        dependsOn:
+          type: array
+          description: 此服務呼叫的服務，已解析為位址
+          items: { $ref: "#/components/schemas/PlanEndpoint" }
+    PlanHealth:
+      type: object
+      required: [type]
+      properties:
+        type: { type: string, enum: [tcp, http, manual] }
+        serviceId: { type: string }
+        host: { type: string }
+        port: { type: integer }
+        scheme: { type: string, enum: [http, https] }
+        path: { type: string }
+        expectedStatus: { type: integer }
+        url: { type: string, description: http 類型的完整網址, examples: ["http://10.30.0.11:8080/health"] }
+        expectation: { type: string, description: manual 類型的人工核對說明 }
+    PlanSoftware:
+      type: object
+      required: [id, name, kind, version, runtime, stage, deviceId, deployAfter, enabledFeatures, artifacts, services, healthCheck]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [inHouse, thirdParty] }
+        version: { type: string }
+        runtime: { type: string, description: 自由文字，例如 Docker }
+        stage: { type: integer, description: 所在層（從 0 起算，對應 stages 的索引） }
+        deviceId: { type: string }
+        deployAfter: { type: array, items: { type: string } }
+        enabledFeatures: { type: array, items: { type: string } }
+        artifacts:
+          type: array
+          description: 基礎標籤與啟用功能標籤的部署資源，依 ID 去重
+          items: { $ref: "#/components/schemas/PlanArtifact" }
+        services: { type: array, items: { $ref: "#/components/schemas/PlanService" } }
+        healthCheck:
+          oneOf:
+            - $ref: "#/components/schemas/PlanHealth"
+            - type: "null"
+    DeployPlan:
+      type: object
+      required: [stages, software, cycles, blocked, warnings]
+      properties:
+        stages:
+          type: array
+          items: { type: array, items: { type: string } }
+          examples: [[[pg, redis], [infer], [gate]]]
+        software:
+          type: array
+          description: 依層排列
+          items: { $ref: "#/components/schemas/PlanSoftware" }
+        cycles: { type: array, items: { type: array, items: { type: string } } }
+        blocked: { type: array, items: { type: string }, description: 受循環阻擋的軟體 }
+        warnings: { type: array, items: { $ref: "#/components/schemas/PlanIssue" } }
+    PlanAddress:
+      type: object
+      required: [id, ip, portId, portName, networkId, networkName, zone, cidr]
+      properties:
+        id: { type: string }
+        ip: { type: string }
+        portId: { type: string }
+        portName: { type: string }
+        networkId: { type: string }
+        networkName: { type: string }
+        zone: { type: string, enum: [external, dmz, internal] }
+        cidr: { type: string }
+        gateway: { type: string }
+        vlanId: { type: integer }
+    PlanHost:
+      type: object
+      required: [id, name, kind, base, status, addresses, software]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { type: string }
+        base: { type: string, enum: [server, switch, firewall] }
+        status: { type: string, enum: [planned, ordered, delivered, installed, live] }
+        os: { type: string }
+        cpuCores: { type: integer }
+        ramGiB: { type: integer }
+        diskGiB: { type: integer }
+        gpu: { type: string }
+        model: { type: string }
+        serial: { type: string }
+        rackId: { type: string }
+        addresses: { type: array, items: { $ref: "#/components/schemas/PlanAddress" } }
+        software: { type: array, items: { type: string } }
