@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	neturl "net/url"
 	"os"
 	"reflect"
 	"strings"
@@ -166,6 +167,81 @@ func TestAPIWithDatabase(t *testing.T) {
 	if code, out := call("GET", "/api/users", "", nil); code != 200 || len(out["users"].([]any)) == 0 {
 		t.Fatal("管理員列出帳號", code)
 	}
+
+	// --- 發佈凍版與 /api/v1 ---
+	code, rel := call("POST", draftPath+"/release", "1", map[string]any{"saveNo": 2, "releaseRef": "REL-1"})
+	if code != 201 || rel["revision"] == nil {
+		t.Fatal("發佈", code, rel)
+	}
+	revID := rel["revision"].(map[string]any)["id"].(string)
+	code, tok := call("POST", "/api/tokens", "1", map[string]any{"name": "pipeline"})
+	if code != 201 || tok["secret"] == nil {
+		t.Fatal("建立權杖", code, tok)
+	}
+	secret := tok["secret"].(string)
+	v1 := func(path, bearer, etag string) (int, http.Header, []byte) {
+		req := httptest.NewRequest(http.MethodGet, "http://"+host+path, nil)
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		if etag != "" {
+			req.Header.Set("If-None-Match", etag)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w.Code, w.Header(), w.Body.Bytes()
+	}
+	if code, hdr, _ := v1("/api/v1/machines", "", ""); code != 401 || hdr.Get("WWW-Authenticate") == "" {
+		t.Fatal("未帶權杖應回傳 401", code)
+	}
+	if code, _, _ := v1("/api/v1/machines", "ilk_wrong", ""); code != 401 {
+		t.Fatal("錯誤權杖應回傳 401", code)
+	}
+	cookieOnly := httptest.NewRequest(http.MethodGet, "http://"+host+"/api/v1/machines", nil)
+	cookieOnly.AddCookie(cookie)
+	if w := httptest.NewRecorder(); func() int { h.ServeHTTP(w, cookieOnly); return w.Code }() != 401 {
+		t.Fatal("/api/v1 不接受工作階段 Cookie")
+	}
+	code, _, body := v1("/api/v1/machines/by-code/"+neturl.PathEscape(customer)+"/M01", secret, "")
+	if code != 200 || !strings.Contains(string(body), m["id"].(string)) {
+		t.Fatal("以客戶與代號查詢", code, string(body))
+	}
+	code, _, body = v1("/api/v1/machines/"+m["id"].(string)+"/revisions?kind=release", secret, "")
+	if code != 200 || !strings.Contains(string(body), revID) || !strings.Contains(string(body), `"ref":"REL-1"`) {
+		t.Fatal("發佈版本清單", code, string(body))
+	}
+	code, hdr, body := v1("/api/v1/revisions/"+revID+"/plan", secret, "")
+	var plan struct {
+		Revision struct{ Kind, SHA256 string }
+		Stages   [][]string
+		Software []struct{ ID string }
+	}
+	if json.Unmarshal(body, &plan); code != 200 || plan.Revision.Kind != "release" || len(plan.Revision.SHA256) != 64 || len(plan.Stages) != 3 || len(plan.Software) != 4 {
+		t.Fatal("部署計畫", code, string(body))
+	}
+	if code, _, _ := v1("/api/v1/revisions/"+revID+"/plan", secret, hdr.Get("ETag")); code != 304 {
+		t.Fatal("ETag 相同應回傳 304", code)
+	}
+	if code, _, body := v1("/api/v1/revisions/"+revID+"/plan?strict=true", secret, ""); code != 422 || !strings.Contains(string(body), "S02") {
+		t.Fatal("嚴格模式應拒絕未鎖定 digest", code, string(body))
+	}
+	if code, _, _ := v1("/api/v1/revisions/"+revID+"/plan?device=nope", secret, ""); code != 404 {
+		t.Fatal("不存在的設備", code)
+	}
+	if code, hdr, body := v1("/api/v1/revisions/"+revID+"/hosts?format=ansible", secret, ""); code != 200 || !strings.Contains(hdr.Get("Content-Type"), "yaml") || !strings.Contains(string(body), "ansible_host: 10.20.0.11") {
+		t.Fatal("Ansible inventory", code, string(body))
+	}
+	if code, _, body := v1("/api/v1/revisions/"+revID+"?format=yaml", secret, ""); code != 200 || !strings.Contains(string(body), "schemaVersion:") {
+		t.Fatal("YAML 版本", code, string(body))
+	}
+	tokenID := tok["token"].(map[string]any)["id"].(string)
+	if code, _ := call("DELETE", "/api/tokens/"+tokenID, "1", nil); code != 200 {
+		t.Fatal("撤銷權杖", code)
+	}
+	if code, _, _ := v1("/api/v1/machines", secret, ""); code != 401 {
+		t.Fatal("撤銷後應回傳 401", code)
+	}
+
 	if code, _ := call("POST", "/api/logout", "1", nil); code != 200 {
 		t.Fatal("登出", code)
 	}

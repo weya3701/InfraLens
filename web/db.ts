@@ -30,6 +30,24 @@ export type User = {
   admin: boolean;
 };
 export type Account = User & { disabled: boolean; createdAt: string };
+export type ApiToken = {
+  id: string;
+  name: string;
+  customerId: string | null;
+  customer: string | null;
+  createdBy: string;
+  createdAt: string;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+};
+/** Display name of a revision kind. */
+export const revisionKind = (r: { kind: string; orderRef: string | null }) =>
+  r.kind === "order"
+    ? "下單基準 " + (r.orderRef || "")
+    : r.kind === "release"
+      ? "發佈 " + (r.orderRef || "")
+      : "上線";
 export type Customer = {
   id: string;
   name: string;
@@ -74,7 +92,7 @@ export type Revision = {
   id: string;
   machineId: string;
   no: number;
-  kind: "order" | "live";
+  kind: "order" | "release" | "live";
   baseRevisionId: string | null;
   orderRef: string | null;
   schemaVersion: string;
@@ -237,6 +255,18 @@ export const db = {
       items,
       dryRun,
     }),
+  /** Freezes a release: the software baseline that pipelines deploy. */
+  release: (id: string, saveNo: number, releaseRef: string, dryRun: boolean) =>
+    call<OrderResult>("POST", "/api/drafts/" + id + "/release", {
+      saveNo,
+      releaseRef,
+      dryRun,
+    }),
+  tokens: async () =>
+    (await call<{ tokens: ApiToken[] }>("GET", "/api/tokens")).tokens,
+  createToken: (t: { name: string; customerId?: string; expiresAt?: string }) =>
+    call<{ token: ApiToken; secret: string }>("POST", "/api/tokens", t),
+  revokeToken: (id: string) => call<{}>("DELETE", "/api/tokens/" + id),
   activate: (
     id: string,
     saveNo: number,

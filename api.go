@@ -115,7 +115,7 @@ func storeError(w http.ResponseWriter, err error) {
 		writeJSON(w, 409, map[string]any{"error": conflict.Error(), "current": conflict.Current})
 	case errors.As(err, &input):
 		apiError(w, 400, input.Error())
-	case errors.Is(err, store.ErrNoSession):
+	case errors.Is(err, store.ErrNoSession), errors.Is(err, store.ErrBadToken):
 		apiError(w, 401, err.Error())
 	case errors.Is(err, store.ErrBadCredentials):
 		apiError(w, 400, err.Error())
@@ -567,6 +567,7 @@ func (a *dbAPI) handler() http.Handler {
 		}
 		writeJSON(w, 200, rev)
 	}))
+	a.integrationRoutes(mux)
 	return mux
 }
 
