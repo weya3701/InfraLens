@@ -49,7 +49,7 @@ func latestMigration() string {
 	return latest
 }
 
-const version = "1.4.0"
+const version = "1.5.0"
 
 func handler(s site, api *dbAPI) http.Handler {
 	if api != nil {
