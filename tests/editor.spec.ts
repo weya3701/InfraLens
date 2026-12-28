@@ -80,14 +80,14 @@ test("edit installation, disable Detect, save and reopen, reject broken input", 
   await expect(p.locator("dialog")).toContainText("V01");
   await expect(p.locator(".paper")).toContainText("2.3.2");
 });
-test("new standalone host and referenced deletion protection", async ({
+test("new standalone host; deletion lists its impact and can be cancelled", async ({
   page: p,
 }) => {
   await p.getByTitle("APP-01", { exact: true }).click();
-  p.on("dialog", (d) => d.accept());
-  await p.getByTitle("刪除").click();
-  await expect(p.locator("dialog")).toContainText("deviceId");
-  await button(p, "關閉").click();
+  await p.getByTitle("刪除", { exact: true }).click();
+  await expect(p.getByLabel("一併刪除")).toContainText("Inference 2.3.1");
+  await button(p, "取消").click();
+  await expect(p.locator(".paper")).toContainText("APP-01");
   await button(p, "新增機台").click();
   for (const [k, v] of Object.entries({
     customer: "新竹",
@@ -333,4 +333,40 @@ test("a device can use the built-in equipment kind", async ({ page: p }) => {
   await expect(p.locator(".paper")).not.toContainText("交換器");
   await button(p, "編輯設備").click();
   await expect(p.locator('[name="kind"]')).toHaveValue("equipment");
+});
+
+test("deleting software removes its services and unlinks the rest", async ({
+  page: p,
+}) => {
+  // gate 與服務 web 互相引用：一次確認即可刪除
+  await p.getByRole("button", { name: "部署", exact: true }).click();
+  await p
+    .getByRole("button", { name: /Gateway 1\.5/ })
+    .first()
+    .click();
+  await p.getByTitle("刪除", { exact: true }).click();
+  const gone = p.getByLabel("一併刪除"),
+    kept = p.getByLabel("解除引用");
+  await expect(gone.locator("li")).toHaveCount(2);
+  await expect(gone).toContainText("服務呼叫");
+  await expect(kept.locator("li")).toHaveCount(1);
+  await expect(kept).toContainText("防火牆規則");
+  await p
+    .locator("dialog[open]")
+    .screenshot({ path: test.info().outputPath("delete.png") });
+  await button(p, "刪除共 3 項").click();
+  await expect(p.locator("dialog[open]")).toHaveCount(0);
+  await expect(p.locator(".status")).toContainText("內容已修改");
+  await expect(p.locator(".paper")).not.toContainText("Gateway");
+  await button(p, "資安").click();
+  await expect(p.locator(".paper")).toContainText("NET-27");
+
+  // 刪除機櫃：設備保留，機位一起清除
+  await button(p, "實體").click();
+  await p.getByPlaceholder("搜尋名稱、IP、ID").fill("Rack-01");
+  await p.getByTitle("Rack-01", { exact: true }).click();
+  await p.getByTitle("刪除", { exact: true }).click();
+  await expect(p.getByLabel("解除引用").locator("li")).toHaveCount(3);
+  await button(p, "確定刪除").click();
+  await expect(p.locator(".paper")).toContainText("獨立設備");
 });

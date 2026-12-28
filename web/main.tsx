@@ -70,9 +70,11 @@ import {
   catalogGroups,
   withResources,
   withKinds,
+  removal,
   kindName,
 } from "./core";
 import { type Edit, Modal, Editor, empty } from "./editor";
+import { DeleteDialog } from "./delete";
 import { diagram, exportImages } from "./diagram";
 import { DatabaseDialog } from "./database";
 import { ActivateDialog, OrderDialog, ReleaseDialog } from "./lifecycle";
@@ -394,6 +396,7 @@ function App({
   const [queued, queue] = useState<{ run: () => void }>();
   const [closed, closeFile] = useState(false);
   const [rename, saveAs] = useState<string>();
+  const [deleting, askDelete] = useState<string>();
   const [generation, remount] = useState(0);
   function proceed(run: () => void) {
     if (dirty) queue({ run });
@@ -491,10 +494,8 @@ function App({
     const deviceId = value?.deviceId || rows[id || ""]?.deviceId;
     if (g === "machine") copy.machine = value!;
     else if (!id) copy[g].push(value);
-    else
-      copy[g] = copy[g].flatMap((a: Row) =>
-        a.id !== id ? [a] : value ? [value] : [],
-      );
+    else if (!value) copy = removal(d, id).doc;
+    else copy[g] = copy[g].map((a: Row) => (a.id !== id ? a : value));
     // A label created from a device's panel is attached to that device.
     if (g === "resourceLabels" && !id && edit?.deviceId)
       copy.devices = copy.devices.map((a: Row) =>
@@ -557,7 +558,11 @@ function App({
       return;
     }
     setData({ ...next, legacy: data.legacy });
-    review(pending.filter((k) => k !== id));
+    review(
+      pending.filter(
+        (k) => k !== id && next.doc.software.some((s: Row) => s.id === k),
+      ),
+    );
     mark(true);
     tell(
       m.state === "asBuilt" && copy.machine.state === "planned"
@@ -1017,13 +1022,7 @@ function App({
                         編輯{groups[group]}
                       </button>
                       {sel !== "machine" && (
-                        <button
-                          title="刪除"
-                          onClick={() => {
-                            if (confirm("確定刪除 " + title + "？"))
-                              apply().catch((e) => fail(String(e)));
-                          }}
-                        >
+                        <button title="刪除" onClick={() => askDelete(sel)}>
                           <Trash2 />
                         </button>
                       )}
@@ -1274,6 +1273,17 @@ function App({
             </footer>
           </form>
         </Modal>
+      )}
+      {deleting && (
+        <DeleteDialog
+          doc={d}
+          id={deleting}
+          close={() => askDelete(undefined)}
+          confirm={() => {
+            askDelete(undefined);
+            apply().catch((e) => fail(String(e)));
+          }}
+        />
       )}
       {edit && (
         <Editor
