@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: InfraLens API
-  version: 1.4.0
+  version: 1.5.0
   summary: 離線機台架構與部署規劃工具的 HTTP API
   description: |
     InfraLens 有三組端點：
@@ -78,7 +78,7 @@ paths:
                 properties:
                   groups: { type: array, items: { type: string } }
                   fields: { type: object, additionalProperties: { type: string } }
-                  version: { type: string, examples: ["1.4.0"] }
+                  version: { type: string, examples: ["1.5.0"] }
                   format: { type: string, description: 文件格式代號, examples: ["4.5"] }
         "403": { $ref: "#/components/responses/HostRejected" }
   /open:
