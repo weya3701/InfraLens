@@ -39,13 +39,14 @@ var Fields = map[string]string{
 	"artifacts":      "type:image|model|binary|config repositoryId:@repositories path version tag? revision? digest? target?",
 	"health":         "type:tcp|http|manual serviceId?:@services scheme?:http|https path? expectedStatus?:int expectation?",
 	"features":       "key resourceLabelIds:*resourceLabels",
-	"deviceKinds":    "id name base:server|switch|firewall",
+	"deviceKinds":    "id name base:server|switch|firewall|equipment",
 }
 
 // BuiltinKinds are the device kinds every document knows. Other kinds are
 // defined by admins and carried in the document's deviceKinds snapshot; each
 // behaves like its base kind (spec reminders, firewall rules, icons).
-var BuiltinKinds = []string{"server", "switch", "firewall"}
+// equipment covers anything that is not IT gear, such as a robot arm.
+var BuiltinKinds = []string{"server", "switch", "firewall", "equipment"}
 var Groups = []string{"racks", "devices", "ports", "links", "networks", "addresses", "software", "services", "dependencies", "rules", "repositories", "resourceLabels", "artifacts"}
 
 func init() {

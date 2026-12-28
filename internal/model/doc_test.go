@@ -364,7 +364,7 @@ func TestDeviceLabelScope(t *testing.T) {
 		}
 	})
 	t.Run("all device kinds can have installations", func(t *testing.T) {
-		for _, kind := range []string{"server", "switch", "firewall"} {
+		for _, kind := range BuiltinKinds {
 			d := sample(t)
 			get(d, "devices", 0)["kind"] = kind
 			if p := Analyze(d); p.Invalid() {
@@ -491,9 +491,29 @@ func TestCustomDeviceKinds(t *testing.T) {
 	if p := Analyze(d); !has(p, "V07") {
 		t.Fatal("rules need a firewall-based kind", p)
 	}
+	// 內建「設備」及以它為基礎的類別：不提醒主機規格，也不能作為防火牆
+	d["deviceKinds"] = []any{Row{"id": "robot", "name": "機械手臂", "base": "equipment"}}
+	Item(d, "fw")["kind"] = "firewall"
+	for _, kind := range []string{"equipment", "robot"} {
+		Item(d, "sw")["kind"] = kind
+		p := Analyze(d)
+		if p.Invalid() || Base(d, kind) != "equipment" {
+			t.Fatal(kind, p)
+		}
+		for _, i := range p.Issues {
+			if i.ID == "sw" && i.Code == "V03" {
+				t.Fatal("equipment should not get spec reminders", kind, i)
+			}
+		}
+	}
+	Item(d, "fw")["kind"] = "equipment"
+	if p := Analyze(d); !has(p, "V07") {
+		t.Fatal("equipment cannot host firewall rules", p)
+	}
 	// 類別識別碼不可與內建類別重複，欄位須完整
 	for _, bad := range []Row{
 		{"id": "server", "name": "x", "base": "server"},
+		{"id": "equipment", "name": "x", "base": "server"},
 		{"id": "x", "name": "x", "base": "router"},
 		{"id": "x", "name": "", "base": "server"},
 		{"id": "x", "name": "x", "base": "server", "extra": 1},

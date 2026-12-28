@@ -152,6 +152,7 @@ export const terms: Record<string, string> = {
   server: "主機",
   switch: "交換器",
   firewall: "防火牆",
+  equipment: "設備",
   internal: "內網",
   dmz: "DMZ",
   external: "外網",
@@ -163,7 +164,7 @@ export const terms: Record<string, string> = {
 export const byId = (a: Row, b: Row) =>
   a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 /** Device kinds every document knows; others are defined by admins. */
-export const builtinKinds = ["server", "switch", "firewall"];
+export const builtinKinds = ["server", "switch", "firewall", "equipment"];
 /** Custom device kinds from the database (database mode only). */
 export const deviceKinds: { enabled: boolean; list: Row[] } = {
   enabled: false,

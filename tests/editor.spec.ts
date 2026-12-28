@@ -320,3 +320,17 @@ test("complete template opens with every view and no validation issues", async (
   await button(p, "應用").click();
   await expect(p.locator(".paper")).toContainText("Inference API");
 });
+test("a device can use the built-in equipment kind", async ({ page: p }) => {
+  await expect(p.locator(".paper")).toContainText("交換器");
+  await p.getByTitle("SW-01", { exact: true }).click();
+  await button(p, "編輯設備").click();
+  await p.locator('[name="kind"]').selectOption({ label: "設備" });
+  await apply(p);
+  await expect(
+    p.locator(".properties").getByText("設備", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(p.locator(".paper")).toContainText("SW-01");
+  await expect(p.locator(".paper")).not.toContainText("交換器");
+  await button(p, "編輯設備").click();
+  await expect(p.locator('[name="kind"]')).toHaveValue("equipment");
+});

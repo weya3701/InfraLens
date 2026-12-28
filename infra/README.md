@@ -182,7 +182,7 @@ DATABASE_URL='postgres://infralens_app:…@127.0.0.1:5432/infralens?sslmode=disa
 | `PUT /api/catalog/{kind}/{id}` | 管理員：`kind` 為 `repositories` 或 `artifacts`，主體為該項欄位，建立或取代；驗證失敗回傳 422，ID 已被另一類使用回傳 409 |
 | `DELETE /api/catalog/{kind}/{id}` | 管理員：刪除目錄項目；仍有部署資源使用的儲存庫回傳 409 |
 | `GET /api/device-kinds` | 自訂設備類別清單（不含內建類別）；登入即可讀取 |
-| `PUT /api/device-kinds/{id}` | 管理員：`{"name","base"}` 建立或修改自訂類別，`base` 為 `server`、`switch` 或 `firewall` |
+| `PUT /api/device-kinds/{id}` | 管理員：`{"name","base"}` 建立或修改自訂類別，`base` 為 `server`、`switch`、`firewall` 或 `equipment` |
 | `DELETE /api/device-kinds/{id}` | 管理員：刪除自訂類別；已使用的文件保留快照中的定義 |
 
 離線模式下，`/api/status`、`/api/docs` 與 `/api/openapi.yaml` 以外的端點回傳 503。

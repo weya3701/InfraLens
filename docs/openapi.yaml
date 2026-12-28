@@ -824,7 +824,7 @@ paths:
               required: [name, base]
               properties:
                 name: { type: string, maxLength: 100 }
-                base: { type: string, enum: [server, switch, firewall] }
+                base: { type: string, enum: [server, switch, firewall, equipment] }
       responses:
         "200":
           description: 已儲存
@@ -1401,7 +1401,7 @@ components:
       properties:
         id: { $ref: "#/components/schemas/Code" }
         name: { type: string }
-        base: { type: string, enum: [server, switch, firewall] }
+        base: { type: string, enum: [server, switch, firewall, equipment] }
     ApiToken:
       type: object
       required: [id, name, customerId, customer, createdBy, createdAt, expiresAt, lastUsedAt, revokedAt]
@@ -1568,7 +1568,7 @@ components:
         id: { type: string }
         name: { type: string }
         kind: { type: string }
-        base: { type: string, enum: [server, switch, firewall] }
+        base: { type: string, enum: [server, switch, firewall, equipment] }
         status: { type: string, enum: [planned, ordered, delivered, installed, live] }
         os: { type: string }
         cpuCores: { type: integer }

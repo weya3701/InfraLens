@@ -19,12 +19,19 @@ func TestDeviceKinds(t *testing.T) {
 	if _, err := s.PutDeviceKind(ctx, editor, DeviceKind{ID: id, Name: "儲存設備", Base: "server"}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("非管理員不得新增：%v", err)
 	}
-	for _, bad := range []DeviceKind{{ID: "server", Name: "x", Base: "server"}, {ID: id, Name: " ", Base: "server"}, {ID: id, Name: "x", Base: "router"}} {
+	for _, bad := range []DeviceKind{{ID: "server", Name: "x", Base: "server"}, {ID: "equipment", Name: "x", Base: "server"}, {ID: id, Name: " ", Base: "server"}, {ID: id, Name: "x", Base: "router"}} {
 		if _, err := s.PutDeviceKind(ctx, admin, bad); !errors.As(err, new(*InputError)) {
 			t.Fatalf("應拒絕 %+v：%v", bad, err)
 		}
 	}
 	if _, err := s.PutDeviceKind(ctx, admin, DeviceKind{ID: id, Name: "儲存設備", Base: "server"}); err != nil {
+		t.Fatal(err)
+	}
+	robot := unique("robot-")
+	if _, err := s.PutDeviceKind(ctx, admin, DeviceKind{ID: robot, Name: "機械手臂", Base: "equipment"}); err != nil {
+		t.Fatalf("應可以「設備」為基礎類型：%v", err)
+	}
+	if err := s.DeleteDeviceKind(ctx, admin, robot); err != nil {
 		t.Fatal(err)
 	}
 	list, _ := s.ListDeviceKinds(ctx, editor)
