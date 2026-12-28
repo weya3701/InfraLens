@@ -152,6 +152,7 @@ export const terms: Record<string, string> = {
   server: "主機",
   switch: "交換器",
   firewall: "防火牆",
+  equipment: "設備",
   internal: "內網",
   dmz: "DMZ",
   external: "外網",
@@ -163,7 +164,7 @@ export const terms: Record<string, string> = {
 export const byId = (a: Row, b: Row) =>
   a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 /** Device kinds every document knows; others are defined by admins. */
-export const builtinKinds = ["server", "switch", "firewall"];
+export const builtinKinds = ["server", "switch", "firewall", "equipment"];
 /** Custom device kinds from the database (database mode only). */
 export const deviceKinds: { enabled: boolean; list: Row[] } = {
   enabled: false,
@@ -328,6 +329,66 @@ export function index(d: Doc) {
     }
   }
   return { rows, types, label };
+}
+/**
+ * The document without an object, and what that takes: objects that cannot
+ * exist without it (a required reference) are deleted with it, transitively;
+ * others keep existing and only lose the optional reference.
+ */
+export function removal(d: Doc, id: string) {
+  const gone = new Set([id]);
+  const required = (g: string) =>
+    defs(g).filter(({ t, optional }) => t.startsWith("@") && !optional);
+  for (let size = 0; size !== gone.size; ) {
+    size = gone.size;
+    for (const g of schema.groups)
+      for (const r of d[g])
+        if (required(g).some(({ k }) => gone.has(r[k]))) gone.add(r.id);
+  }
+  const doc: Doc = structuredClone(d);
+  const deleted: { group: string; id: string }[] = [];
+  const unlinked: { group: string; id: string; fields: string[] }[] = [];
+  const keep = (ids: string[]) => ids.filter((x) => !gone.has(x));
+  for (const g of schema.groups) {
+    for (const r of doc[g] as Row[]) {
+      if (gone.has(r.id)) {
+        if (r.id !== id) deleted.push({ group: g, id: r.id });
+        continue;
+      }
+      const fields: string[] = [];
+      for (const { k, t } of defs(g)) {
+        const before = r[k];
+        if (before == null) continue;
+        if (t.startsWith("@") && gone.has(before)) {
+          delete r[k];
+          // A rack position is only valid as a whole.
+          if (k === "rackId") {
+            delete r.startU;
+            delete r.heightU;
+          }
+          fields.push(k);
+        } else if (t.startsWith("*") && t !== "*keys") {
+          r[k] = keep(before);
+          if (r[k].length !== before.length) fields.push(k);
+        } else if (t === "features") {
+          let changed = false;
+          for (const f of before) {
+            const left = keep(f.resourceLabelIds);
+            changed ||= left.length !== f.resourceLabelIds.length;
+            f.resourceLabelIds = left;
+          }
+          if (changed) fields.push(k);
+        } else if (t === "health" && gone.has(before.serviceId)) {
+          // A tcp or http check is meaningless without its endpoint.
+          delete r[k];
+          fields.push(k);
+        }
+      }
+      if (fields.length) unlinked.push({ group: g, id: r.id, fields });
+    }
+    doc[g] = doc[g].filter((r: Row) => !gone.has(r.id));
+  }
+  return { doc, deleted, unlinked };
 }
 export async function request(url: string, input: string): Promise<Result> {
   const res = await fetch(url, {

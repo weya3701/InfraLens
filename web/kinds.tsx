@@ -123,7 +123,7 @@ export function DeviceKinds() {
               readOnly={!form.fresh}
               required
               pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]{0,99}"
-              title="英數代號，可用 . - _；不可為 server、switch、firewall"
+              title="英數代號，可用 . - _；不可為 server、switch、firewall、equipment"
               onChange={(e) =>
                 setForm({ ...form, kind: { ...form.kind, id: e.target.value } })
               }
@@ -184,7 +184,7 @@ export function DeviceKinds() {
       )}
       <small className="hint">
         自訂類別的行為依基礎類型：主機會提醒補
-        CPU、記憶體、磁碟與作業系統規格；防火牆可作為防火牆規則的防火牆；圖示與顏色也依基礎類型。修改名稱或基礎類型後，各草稿會帶入最新定義，已下單或上線的版本保留當時的定義。
+        CPU、記憶體、磁碟與作業系統規格；防火牆可作為防火牆規則的防火牆；機械手臂、真空監測等非資訊設備請選「設備」；圖示與顏色也依基礎類型。修改名稱或基礎類型後，各草稿會帶入最新定義，已下單或上線的版本保留當時的定義。
       </small>
     </>
   );

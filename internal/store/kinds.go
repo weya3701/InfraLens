@@ -65,13 +65,13 @@ func (s *Store) PutDeviceKind(ctx context.Context, actor Actor, k DeviceKind) (D
 	}
 	k.Name = strings.TrimSpace(k.Name)
 	if !model.ValidID(k.ID) || slices.Contains(model.BuiltinKinds, k.ID) {
-		return DeviceKind{}, &InputError{"識別碼須為英數代號（可用 . - _），且不可與內建類別 server、switch、firewall 相同"}
+		return DeviceKind{}, &InputError{"識別碼須為英數代號（可用 . - _），且不可與內建類別 server、switch、firewall、equipment 相同"}
 	}
 	if k.Name == "" || len([]rune(k.Name)) > 100 {
 		return DeviceKind{}, &InputError{"請填寫 100 字以內的顯示名稱"}
 	}
 	if !slices.Contains(model.BuiltinKinds, k.Base) {
-		return DeviceKind{}, &InputError{"基礎類型須為 server、switch 或 firewall"}
+		return DeviceKind{}, &InputError{"基礎類型須為 server、switch、firewall 或 equipment"}
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {

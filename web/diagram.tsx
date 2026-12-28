@@ -5,6 +5,7 @@ import {
   Box,
   BrickWall,
   Cable,
+  Cog,
   Cpu,
   Database,
   Globe,
@@ -87,11 +88,13 @@ const icons: Record<string, LucideIcon> = {
   server: Server,
   switch: Router,
   firewall: BrickWall,
+  equipment: Cog,
 };
 const colors: Record<string, string> = {
   server: blue,
   switch: green,
   firewall: orange,
+  equipment: purple,
 };
 const titles: Record<string, string> = {
   overview: "架構總覽",
